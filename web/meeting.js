@@ -34,7 +34,8 @@ async function meetCall(body) {
 }
 async function meetLoad() {
   if (!meet) return;
-  try { meet.list = await getJSON('api/meetings'); } catch { return; }
+  try { const j = await getJSON('api/meetings'); if (!j || !Array.isArray(j.past)) throw 0; if (meet) meet.list = j; }
+  catch { if (meet && !meet.list) $('#meet-body').innerHTML = `<p class="mt-none">${esc(t('mt_loadFail'))}</p>`; return; }   // the timer tries again
   const p = meet.past;                                 // minutes still being written: keep reading that record
   if (meet.view === 'past' && p && ['waiting', 'writing'].includes(p.minutes?.state)) {
     try { const j = await getJSON('api/meeting?id=' + encodeURIComponent(p.id)); if (j.meeting && meet?.past === p) meet.past = j.meeting; } catch { /* next tick */ }
@@ -49,7 +50,8 @@ function openMeet() {
   $('#meet-close').textContent = t('close');
   $('#meet-back').textContent = t('cm_back');
   meet = { list: null, view: 'home', past: null, sig: '', timer: setInterval(meetLoad, 2500) };
-  $('#meet-body').innerHTML = '';
+  $('#meet-title').textContent = t('mt_title'); $('#meet-sum').textContent = '';
+  $('#meet-body').innerHTML = `<p class="mt-none">${esc(t('mt_loading'))}</p>`;
   meetLoad();
 }
 function closeMeet() {
@@ -108,7 +110,7 @@ function meetRender() {
   $('#meet-title').textContent = t('mt_title');
   $('#meet-sum').textContent = cur ? t('mt_st_' + cur.state) + (cur.limits.rounds > 1 && cur.state === 'asking' ? ` · ${cur.round}/${cur.limits.rounds}` : '') : L.demo ? t('mt_demo') : t('mt_idle');
   if (cur) {
-    const sig = 'c' + JSON.stringify([cur.state, cur.round, cur.log.length, cur.members.map((x) => x.status + x.text.length)]);
+    const sig = 'c' + JSON.stringify([cur.state, cur.round, cur.log.length, cur.members.map((x) => x.status + x.text.length), L.past.length, L.past[0]?.minutes]);
     if (sig === meet.sig) return;
     const keep = body.querySelector('#mt-say')?.value || '';
     meet.sig = sig;
@@ -117,12 +119,12 @@ function meetRender() {
       (review ? `<textarea id="mt-say" rows="3" maxlength="6000" placeholder="${esc(t('mt_sayHint'))}"></textarea><label class="mt-tell"><input type="checkbox" id="mt-tell" checked> ${esc(t('mt_tell'))}</label>` : '') +
       `<div class="mt-btns">${review && more ? `<button type="button" data-mt="round">${esc(t('mt_round'))}</button>` : ''}` +
       `${review ? `<button type="button" class="go" data-mt="end">${esc(t('mt_end'))}</button>` : ''}` +
-      `<button type="button" class="danger" data-mt="stop">${esc(t('mt_stop'))}</button></div><p class="mt-note">${esc(t('mt_notApproval'))}</p>`;
+      `<button type="button" class="danger" data-mt="stop">${esc(t('mt_stop'))}</button></div><p class="mt-note">${esc(t('mt_notApproval'))}</p>` + mtPastHTML(L);
     if (keep && body.querySelector('#mt-say')) body.querySelector('#mt-say').value = keep;
     const log = body.querySelector('.mt-log'); log.scrollTop = log.scrollHeight;
     return;
   }
-  const sig = 'h' + L.past.length + (L.past[0]?.id || '') + lang;
+  const sig = 'h' + L.past.length + (L.past[0]?.id || '') + (L.past[0]?.minutes || '') + lang;
   if (sig === meet.sig) return;
   meet.sig = sig;
   const awake = (data?.agents || []).filter((a) => a.state !== 'sleep' && !a.guest || (a.state !== 'sleep' && a.guest));
@@ -147,7 +149,11 @@ function meetRender() {
     </details>
     <p class="mt-note">${esc(t('mt_cost'))}</p>
     <div class="mt-btns"><button type="submit" class="go">${esc(t('mt_start'))}</button></div></form>` +
-    `<h3 class="mt-h">${esc(t('mt_past'))}</h3><ul class="mt-past">${L.past.map((m) => `<li><button type="button" data-past="${esc(m.id)}"><time>${esc(mtTime(m.created))}</time><span>${m.minutes === 'done' ? '📄 ' : ''}${esc(m.topic)}</span><i>${esc(m.members.join(', '))}</i></button></li>`).join('') || `<li class="mt-none">${esc(t('mt_noPast'))}</li>`}</ul>`;
+    mtPastHTML(L);
+}
+// The list of old meetings. It also shows under a running meeting, so the records can be read while one is open.
+function mtPastHTML(L) {
+  return `<h3 class="mt-h">${esc(t('mt_past'))}</h3><ul class="mt-past">${L.past.map((m) => `<li><button type="button" data-past="${esc(m.id)}"><time>${esc(mtTime(m.created))}</time><span>${m.minutes === 'done' ? '📄 ' : ''}${esc(m.topic)}</span><i>${esc(m.members.join(', '))}</i></button></li>`).join('') || `<li class="mt-none">${esc(t('mt_noPast'))}</li>`}</ul>`;
 }
 $('#meet-body').addEventListener('change', (e) => {
   if (e.target.name === 'mode') $('#meet-body .mt-pick').hidden = e.target.value !== 'pick';
@@ -164,7 +170,7 @@ $('#meet-body').addEventListener('submit', async (e) => {
 $('#meet-body').addEventListener('click', async (e) => {
   const p = e.target.closest('[data-past]');
   if (p) {
-    try { const j = await getJSON('api/meeting?id=' + encodeURIComponent(p.dataset.past)); if (j.meeting && meet) { meet.view = 'past'; meet.past = j.meeting; meet.sig = ''; meetRender(); } } catch { /* next try */ }
+    try { const j = await getJSON('api/meeting?id=' + encodeURIComponent(p.dataset.past)); if (j.meeting && meet) { meet.view = 'past'; meet.past = j.meeting; meet.sig = ''; meetRender(); $('#meet-body').scrollTop = 0; } else toast(t('mt_openFail')); } catch { toast(t('mt_openFail')); }
     return;
   }
   const b = e.target.closest('[data-mt]'), cur = meet?.list?.current;

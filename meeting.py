@@ -134,6 +134,7 @@ class Meetings:
         self.dir = DATA / "meetings"
         self.lock = threading.RLock()
         self.cur: dict | None = None
+        self._cur_copy: dict | None = None            # the running meeting as last copied for the list (listing())
         self.pending: dict = {}                       # id -> closed meeting whose minutes are still being written
         for f in self._files():                       # a meeting cut off by a restart is closed as "stopped"
             m = read_json(f, None)
@@ -143,9 +144,10 @@ class Meetings:
                 m["state"] = "stopped"
                 m["ended"] = m.get("ended") or time.time()
                 self._save(m)
-            elif (m.get("minutes") or {}).get("state") in ("waiting", "writing"):   # the scribe was cut off by a restart
-                m["minutes"]["state"] = "timeout"
-                self._save(m)
+            elif (m.get("minutes") or {}).get("state") in ("waiting", "writing"):
+                # A restart must not lose the minutes: keep waiting for the scribe (or for its answer, which is
+                # found in its conversation by the meeting id). The usual time limits in _minutes_tick still end it.
+                self.pending[m["id"]] = m
             elif not f.with_suffix(".md").exists():    # closed, but its minutes were never written
                 self._save(m)
 
@@ -192,8 +194,14 @@ class Meetings:
                 "summary": bool(m.get("summary")), "minutes": (m.get("minutes") or {}).get("state", "")}
 
     def listing(self) -> dict:
-        with self.lock:
-            cur = json.loads(json.dumps(self.cur)) if self.cur else None
+        # The engine holds the lock while it types into sessions and reads their answers, which can take seconds
+        # (longer when tmux is slow). The recorder must still open, so a busy lock answers with the last copy.
+        if self.lock.acquire(timeout=0.5):
+            try:
+                self._cur_copy = json.loads(json.dumps(self.cur)) if self.cur else None
+            finally:
+                self.lock.release()
+        cur = self._cur_copy
         past = []
         for f in self._files()[:60]:
             m = read_json(f, None)
@@ -205,10 +213,15 @@ class Meetings:
     def get(self, mid: str) -> dict | None:
         if not re.fullmatch(r"[a-z0-9-]{4,40}", mid or ""):
             return None
-        with self.lock:
-            live = self.cur if self.cur and self.cur["id"] == mid else self.pending.get(mid)
-            if live:
-                return json.loads(json.dumps(live))
+        if self.lock.acquire(timeout=0.5):
+            try:
+                live = self.cur if self.cur and self.cur["id"] == mid else self.pending.get(mid)
+                if live:
+                    return json.loads(json.dumps(live))
+            finally:
+                self.lock.release()
+        elif self._cur_copy and self._cur_copy["id"] == mid:
+            return self._cur_copy
         m = read_json(self.dir / f"{mid}.json", None)
         return m if isinstance(m, dict) else None
 

@@ -7,6 +7,8 @@
 - Meeting records read like a group chat: each agent's face and a bubble, your notes on the right.
 - When a meeting closes, one agent (the agent moderator, or the first to answer) writes the minutes as a Markdown document. It shows above the record and can be saved; pick the writer or turn it off when starting a meeting.
 - Fixed: when tmux was briefly too busy to list its sessions, every agent was shown asleep and then awake again. The last good list is now kept for up to two minutes.
+- Fixed: the tape recorder now lists past meetings while a meeting is running, opens even when the meeting engine is busy, and says so when the records cannot be loaded.
+- Fixed: minutes that were still being written are no longer lost when the server restarts.
 
 ## v0.1.0 — first public release
 
