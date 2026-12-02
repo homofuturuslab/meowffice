@@ -594,6 +594,8 @@ Every source file starts with a short explanation in English, Korean and Japanes
 ## Building it together
 
 Meowffice is MIT licensed, meow. Change it as much as you like, and share what you make if you can.
+You do not have to write the code yourself: clone it and ask your own coding agent (Claude Code, agy, Codex …) to change
+it for you. It is plain Python and JavaScript with no build step, so vibe coding works well here.
 New animals, new cities, room themes, translations, mini-games: all welcome. For a big change, please open an issue first
 so we can talk it through. (Forks are welcome under their own name and icon: see [License](#license).)
 
