@@ -1,0 +1,1191 @@
+/* chat.js — the chat popup: transcript bubbles, the live terminal, choice prompts and the message queue.
+ *
+ * EN: Input goes to POST /api/input (the server types it into tmux); the terminal view polls GET /api/screen
+ *     (~500 ms, only while visible) and redraws xterm.js from tmux's screen capture. The bubble view polls
+ *     /api/chat every 1.5 s. Every key press is re-checked against the screen before multi-step actions
+ *     (pickOption, applyMulti), because the agent may change the screen at any moment.
+ *     Start at openChat(), then loadChat(), then renderPrompt().
+ * KO: 입력은 POST /api/input(서버가 tmux 에 친다), 터미널 보기는 보일 때만 GET /api/screen 을 0.5초마다 읽어 xterm.js 를
+ *     다시 그린다. 말풍선 보기는 /api/chat 을 1.5초마다. 여러 단계 동작(pickOption·applyMulti)은 누를 때마다 화면을 다시 읽어
+ *     확인한다 — 에이전트가 언제든 화면을 바꿀 수 있어서. openChat() → loadChat() → renderPrompt() 순으로 읽는다.
+ * JA: 入力は POST /api/input（サーバーが tmux に打ち込む）。端末表示は見えている間だけ GET /api/screen を約 0.5 秒ごとに読み、
+ *     xterm.js を描き直す。会話表示は /api/chat を 1.5 秒ごと。複数ステップの操作（pickOption・applyMulti）は毎回画面を
+ *     読み直して確かめる — エージェントがいつでも画面を変えうるため。openChat() → loadChat() → renderPrompt() の順に読む。
+ */
+'use strict';
+
+// ── Input channel and terminal view ──
+// EN: chatSend() posts keys/paste to /api/input through one promise chain, so keys arrive in the order pressed.
+//     The terminal view is a redraw of tmux's screen, not a byte stream: simple and robust, ~0.5 s latency.
+// KO: chatSend() 는 키·붙여넣기를 하나의 약속 사슬로 /api/input 에 보낸다 — 누른 순서대로 도착하게.
+//     터미널 보기는 바이트 흐름이 아니라 tmux 화면을 다시 그린 것이다: 단순하고 튼튼하며 지연은 0.5초쯤.
+// JA: chatSend() はキーや貼り付けを 1 本の Promise の鎖で /api/input に送る — 押した順に届くように。
+//     端末表示はバイト列ではなく tmux 画面の描き直し: 単純で丈夫、遅れは約 0.5 秒。
+// Input goes to POST /api/input (keys via tmux send-keys, text via a tmux paste buffer). The terminal view
+// polls GET /api/screen while it is visible and redraws xterm.js from tmux's screen capture.
+let chat = null;
+// Shortcut bar. A string is sent as-is; '@…' is a special action.
+const E = '\x1b';
+const USAGE_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="2" y="7" width="16" height="10" rx="2.5"/><path d="M20.5 10.5v3"/><rect x="4.5" y="9.5" width="6.5" height="5" rx="1" fill="currentColor" stroke="none"/></svg>';
+const KEYS = [[USAGE_ICON, '@usage', '/usage'], ['esc', E], ['tab', '\t'], ['⇧tab', `${E}[Z`], ['⌫', '\x7f'], ['↵LF', '\n'], ['⏎', '\r'],
+  ['Home', `${E}[H`], ['End', `${E}[F`], ['PgUp', '@pageup'], ['PgDn', '@pagedown'], ['⤓', '@copy-exit'],
+  ['↑', `${E}[A`], ['↓', `${E}[B`], ['←', `${E}[D`], ['→', `${E}[C`], ['^C', '\x03'], ['^D', '\x04'],
+  ['F1', `${E}OP`], ['F2', `${E}OQ`], ['F3', `${E}OR`], ['F4', `${E}OS`], ['F5', `${E}[15~`],
+  ['F6', `${E}[17~`], ['F7', `${E}[18~`], ['F8', `${E}[19~`], ['F9', `${E}[20~`], ['F10', `${E}[21~`]];
+function loadScript(src) {
+  return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); });
+}
+async function loadXterm() {
+  if (window.Terminal && window.FitAddon) return;
+  const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'vendor/xterm.css'; document.head.append(l);
+  await loadScript('vendor/xterm.js');
+  await loadScript('vendor/xterm-addon-fit.js');
+}
+// xterm measures the cell size when it opens; load the font first or the grid is off.
+const termFont = () => document.fonts.load('12px GalmuriMono11').catch(() => {});
+// Inputs are chained so keys arrive in the order they were pressed.
+let sendChain = Promise.resolve();
+function chatSend(msg) {
+  const c = chat; if (!c) return;
+  const body = { tmux: c.id, data: msg.data, paste: msg.type === 'paste', keepMode: !!msg.keepMode };
+  sendChain = sendChain.then(() => api('api/input', body)).then((r) => { if (chat === c) connState(r.ok); }).catch(() => { if (chat === c) connState(false); });
+  if (termVisible()) { if (c.gaveWay) chatFit(); setTimeout(() => pollScreen(true), 120); }
+  return sendChain;
+}
+const post = (path, body) => { sendChain = sendChain.then(() => api(path, body)).catch(() => {}); return sendChain; };
+function connState(ok) {
+  const c = chat; if (!c) return;
+  c.fails = ok ? 0 : (c.fails || 0) + 1;
+  $('#chat-conn').className = 'chat-conn ' + (ok ? 'on' : c.fails >= 3 ? 'off' : '');
+  $('#chat-lost').hidden = c.fails < 3;
+}
+const termVisible = () => !!chat && (chat.mode === 'term' || chat.peek);
+// Redraw xterm from a screen capture: home, then each row cleared and rewritten, then the cursor.
+function drawScreen(c, s) {
+  $('#chat-term').classList.remove('loading');
+  if (s.cols && (c.term.cols !== s.cols || c.term.rows !== s.rows)) c.term.resize(s.cols, s.rows);
+  let out = '\x1b[?25l\x1b[H';
+  s.lines.forEach((l, i) => { out += '\x1b[0m\x1b[2K' + l + (i < s.lines.length - 1 ? '\r\n' : ''); });
+  out += '\x1b[0m\x1b[J' + `\x1b[${s.cy + 1};${s.cx + 1}H` + (s.cursor ? '\x1b[?25h' : '');
+  c.term.write(out);
+}
+async function pollScreen(now) {
+  const c = chat;
+  if (!c || !termVisible() || document.hidden || (c.polling && !now)) return;
+  c.polling = true;
+  try {
+    // A request can hang for good when the phone comes back from another app (the connection died while the page
+    // slept). Without a limit, c.polling stayed true and the terminal stayed blank until the popup was reopened.
+    const r = await Promise.race([api('api/screen?tmux=' + encodeURIComponent(c.id) + '&h=' + encodeURIComponent(c.h || '')),
+      new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 6000))]);
+    if (chat !== c) return;
+    connState(r.ok);
+    if (!r.ok) return;
+    const s = await r.json();
+    if (s.same) return;
+    c.h = s.h; c.attached = s.attached;
+    drawScreen(c, s);
+    if (s.attached === false) chatFit(false);
+  } catch { if (chat === c) connState(false); } finally { c.polling = false; }
+}
+// Fit the session to the popup, but only if nobody is attached to it (the server checks too).
+// EN: Two pages can show the same session (a phone and a desktop window). If both kept fitting it to their own size,
+//     the pane would flip between the two widths twice a second. So the last one you touched wins: a page that sees
+//     the size it asked for replaced by another gives way (c.gaveWay) and stops fitting from the poll, until you do
+//     something in it (type, press a key, switch view, rotate or resize) — chatFit() with no argument claims it back.
+// KO: 같은 세션을 두 화면(폰과 데스크탑 창)이 볼 수 있다. 둘 다 자기 크기로 계속 맞추면 창 폭이 1초에 두 번씩 오간다.
+//     그래서 마지막으로 만진 쪽이 이긴다: 자기가 청한 크기가 다른 크기로 바뀐 것을 본 화면은 물러나고(c.gaveWay) 폴링에서
+//     더는 맞추지 않는다. 그 화면에서 무언가 하면(입력·키·보기 전환·회전·크기 변경) 인자 없는 chatFit() 이 다시 가져온다.
+// JA: 同じセッションを 2 つの画面（スマホとデスクトップのウィンドウ）で見られる。両方が自分の大きさに合わせ続けると、ペインの幅が
+//     1 秒に 2 回入れ替わる。そこで最後に触った側が勝つ: 頼んだ大きさが別の大きさに変わったのを見た画面は譲り（c.gaveWay）、
+//     ポーリングからは合わせなくなる。その画面で何かすれば（入力・キー・表示切替・回転・サイズ変更）引数なしの chatFit() が取り戻す。
+function chatFit(claim = true) {
+  const c = chat;
+  if (!c || !termVisible() || data?.demo) return;
+  if (claim) { c.gaveWay = false; c.claim = true; }   // kept until the first screen says whether anyone is attached
+  if (c.attached !== false) return;
+  if (!c.claim) {
+    if (c.gaveWay) return;
+    if (c.asked && Date.now() - c.askedAt > 2000 && `${c.term.cols}x${c.term.rows}` !== c.asked) { c.gaveWay = true; c.holds = false; return; }   // another page sized it after us
+  }
+  let dim;
+  try { dim = c.fit.proposeDimensions(); } catch { return; }
+  if (!dim || !dim.cols || !dim.rows) return;
+  // Already the right size: nothing to change, but a claim is still sent once so the server knows this page holds it.
+  if (dim.cols === c.term.cols && dim.rows === c.term.rows && !(c.claim && !c.holds)) { c.claim = false; return; }
+  clearTimeout(c.fitT);
+  c.fitT = setTimeout(() => {
+    if (chat !== c) return;
+    c.holds = !!c.claim || c.holds;
+    post('api/resize', { tmux: c.id, cols: dim.cols, rows: dim.rows, claim: !!c.claim });   // the server refuses a fit that is not a claim while another page holds the size
+    c.claim = false; c.resized = true; c.asked = `${dim.cols}x${dim.rows}`; c.askedAt = Date.now(); c.h = '';
+    setTimeout(() => pollScreen(true), 200);
+  }, 250);
+}
+// Small pixel-style icons that follow the text colour.
+const svg = (d) => `<svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" shape-rendering="crispEdges" aria-hidden="true">${d}</svg>`;
+const ICO = {
+  x: svg('<path d="M4 4l8 8M12 4l-8 8"/>'),
+  min: svg('<path d="M3 12.5h10"/>'),   // "_": minimise a desktop chat window
+  term: svg('<path d="M1.5 2.5h13v11h-13z"/><path d="M4 6l2.5 2L4 10M8.5 10.5H12"/>'),
+  talk: svg('<path d="M1.5 2.5h13v8H7.5l-3 3v-3h-3z"/><path d="M5 6.5h6" stroke-width="1.5"/>'),
+  info: svg('<path d="M8 2.5v1.5"/><path d="M6 7h2v6M5.5 13h5"/>'),
+};
+// ── Input hint with a pixel icon instead of a system emoji ──
+// EN: The hint text ends with an emoji (🐾 / 🦖 / 🫧 per office animals), which every system draws in its own glossy style.
+//     It is cut off and a one-colour 12×12 pixel icon is drawn in its place (a background image right after the text,
+//     in the hint's own colour): a paw, a little running T-rex, or a fish. Hidden when the hint wraps or text is typed.
+// KO: 안내 글 끝의 이모지(동물에 따라 🐾 / 🦖 / 🫧)는 기기마다 번들거리는 제 모양으로 그려진다. 그 글자를 떼고 그 자리에
+//     한 가지 색 12×12 도트 그림을 그린다(글 바로 뒤 배경 그림, 안내 글과 같은 색): 발바닥, 달리는 작은 티라노, 물고기.
+//     안내 글이 줄바꿈되거나 글을 치면 숨는다.
+// JA: ヒント文末の絵文字（動物ごとに 🐾 / 🦖 / 🫧）は端末ごとに光沢のある別の絵になる。その文字を外し、同じ位置に単色 12×12 の
+//     ドット絵を描く（文の直後の背景画像、ヒントと同じ色）：肉球、走る小さなティラノ、魚。ヒントが折り返すか入力すると隠れる。
+const PH_ICONS = {
+  paw: ['............', '..##....##..', '..##....##..', '.....##.....', '##...##...##', '##........##', '....####....', '...######...', '..########..', '..########..', '...##..##...', '............'],
+  dino: ['......#####.', '.....##.####', '.....#######', '.....####...', '#...######..', '#..#####.#..', '##.#####....', '#######.....', '.######.....', '..####......', '..#..#......', '..##.##.....'],
+  fish: ['............', '............', '....####...#', '..#######.##', '.#.#########', '.###########', '..#######.##', '....####...#', '............', '.#..........', '...#........', '............'],
+};
+function phIcon(kind, color) {
+  const rows = PH_ICONS[kind] || PH_ICONS.paw;
+  let d = '';
+  rows.forEach((r, y) => { for (let x = 0; x < r.length; x++) if (r[x] === '#') { let w = 1; while (r[x + w] === '#') w++; d += `M${x} ${y}h${w}v1h-${w}z`; x += w - 1; } });
+  return 'url("data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" shape-rendering="crispEdges"><path fill="${color}" d="${d}"/></svg>`) + '")';
+}
+let phCtx = null;
+function setPh(key) {
+  const ta = $('#chat-text');
+  const text = t(key).replace(/\s*(?:\p{Extended_Pictographic}\uFE0F?)+\s*$/u, '');
+  ta.placeholder = text;
+  const cs = getComputedStyle(ta), fs = parseFloat(cs.fontSize) || 15, size = Math.round(fs * 1.2);
+  phCtx = phCtx || document.createElement('canvas').getContext('2d');
+  phCtx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const x = (parseFloat(cs.paddingLeft) || 0) + phCtx.measureText(text).width + Math.round(fs * 0.35);
+  const fits = x + size <= ta.clientWidth - (parseFloat(cs.paddingRight) || 0);
+  let color = '#8a8a8a';
+  try { color = getComputedStyle(ta, '::placeholder').color || color; } catch { /* keep the grey */ }
+  ta.style.setProperty('--ph-ico', fits ? phIcon(species === 'dino' ? 'dino' : species === 'ocean' ? 'fish' : 'paw', color) : 'none');
+  ta.style.setProperty('--ph-x', Math.round(x) + 'px');
+  ta.style.setProperty('--ph-s', size + 'px');
+}
+function chatLabels() {
+  // In a desktop chat window the header button minimises into the staff bar (chatwin.js); the phone popup closes.
+  { const b = $('#chat-close'), k = CHAT_ONLY ? 'cw_min' : 'close'; b.innerHTML = CHAT_ONLY ? ICO.min : ICO.x; b.title = t(k); b.setAttribute('aria-label', t(k)); }
+  $('#chat-info').innerHTML = ICO.info; $('#chat-info').title = t('info'); $('#chat-info').setAttribute('aria-label', t('info'));
+  setPh(document.activeElement?.id === 'chat-text' ? 'phImg' : 'ph');
+  $('#chat-pic').title = t('attPick'); $('#chat-pic').setAttribute('aria-label', t('attPick'));
+  $('#chat-send').setAttribute('aria-label', t('send'));
+  $('#peek-msg').textContent = t('peekMsg'); $('#peek-x').innerHTML = ICO.x; $('#peek-x').setAttribute('aria-label', t('close'));
+  $('#chat-lost-msg').textContent = t('lost');
+  $('#chat-retry').textContent = t('retry');
+  if (chat) { const b = $('#chat-mode'), toTerm = chat.mode === 'talk', lab = toTerm ? t('modeTerm') : t('modeTalk');
+    b.innerHTML = toTerm ? ICO.term : ICO.talk; b.title = lab; b.setAttribute('aria-label', lab); }
+  if (chat) {
+    const a = data?.agents.find((x) => x.id === chat.id);
+    if (a) $('#chat-state').textContent = `${stateLine(a)}${roleOf(a) ? ' · ' + roleOf(a) : ''}`;
+  }
+}
+let chatLockY = 0;   // page scroll position saved while a phone chat locks the page
+// Repaint the header face and colour (after the office animals change).
+function chatFace() {
+  if (!chat) return;
+  const lk = lookOf(data?.agents.find((x) => x.id === chat.id) || { id: chat.id, kind: chat.kind });
+  const light = (hex) => { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 110; };
+  $('#chat').style.setProperty('--fur', !lk.dark ? lk.fur.f : light(lk.shirt) ? lk.shirt : '#c9c2b4');
+  paint($('#chat-face'), (g) => S.drawHead(g, lk));
+}
+async function openChat(a) {
+  closeSheet();
+  try { await loadXterm(); await termFont(); } catch { return; }
+  if (chat) closeChat();
+  const lk = lookOf(a);
+  const box = $('#chat');
+  // Header colour = fur colour (shirt colour for dark fur, so the text stays readable).
+  const light = (hex) => { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 110; };
+  box.style.setProperty('--fur', !lk.dark ? lk.fur.f : light(lk.shirt) ? lk.shirt : '#c9c2b4');
+  paint($('#chat-face'), (g) => S.drawHead(g, lk));
+  $('#chat-name').textContent = typeof a.name === 'object' ? (tx(a.name) || a.id) : a.name;
+  $('#chat-conn').className = 'chat-conn';
+  $('#chat-lost').hidden = true;
+  box.hidden = back.hidden = false;
+chatWinPlace();   // desktop: resizable/movable window at its remembered place
+  const term = new window.Terminal({
+    // GalmuriMono11 is crisp at 12px, and a Hangul / kana glyph is exactly two cells wide.
+    fontSize: 12, cursorBlink: true, scrollback: 0,
+    fontFamily: 'GalmuriMono11, ui-monospace, "SF Mono", Menlo, monospace',
+    theme: { background: '#121019', foreground: '#f4efe6', cursor: '#f2a65a', selectionBackground: '#f2a65a55' },
+  });
+  const fit = new window.FitAddon.FitAddon();
+  term.loadAddon(fit);
+  $('#chat-term').textContent = '';
+  term.open($('#chat-term'));
+  if (!CHAT_ONLY) { markSeen(a.id); if (data) render(data); }   // its report (!) counts as seen (a chat window: the main page did it)
+  // Claude and agy open in the bubble view, with a header button to switch to the terminal. Shells: terminal only.
+  const talks = a.kind === 'claude' || a.kind === 'agy';
+  chat = { id: a.id, term, fit, kind: a.kind, mode: talks ? 'talk' : 'term', attached: null,
+    avatar: $('#chat-face').toDataURL(), sig: '', queue: [], h: '', fails: 0, limit: 150 };
+  // Typing straight into the terminal. On phones xterm breaks up Korean jamo while composing, so phones type
+  // into a transparent textarea (#chat-ime, the IME bridge below) instead; desktops type into xterm.
+  term.options.disableStdin = IS_TOUCH;
+  if (IS_TOUCH && term.textarea) { term.textarea.readOnly = true; term.textarea.tabIndex = -1; }
+  if (!IS_TOUCH) term.onData((d) => chatSend({ type: 'input', data: d }));
+  // Claim the size only when the box itself changed (keyboard, rotation, window resize), not on every observer call.
+  let roW = 0, roH = 0;
+  chat.ro = new ResizeObserver(() => { const el = $('#chat-term'), w = el.clientWidth, h = el.clientHeight, changed = w !== roW || h !== roH; roW = w; roH = h; chatFit(changed); });
+  chat.ro.observe($('#chat-term'));
+  $('#chat-mode').hidden = !talks;
+  $('#chat-log').textContent = '';
+  $('#chat-prompt').hidden = true;
+  chatMode(chat.mode);
+  if (!deskChat() && !CHAT_ONLY) {
+    // iPhone home-screen apps shrink the whole web view by the status-bar height (956 → 894, a black strip at the bottom)
+    // the moment body becomes position:fixed (MEOWFFICE_DIAG, 2026-11-29). There, lock with overflow only ('soft').
+    // 'soft' also makes html and body one screen tall (style.css), so the document cannot scroll under the keyboard.
+    const soft = IS_IOS && (navigator.standalone || matchMedia('(display-mode: standalone)').matches);
+    chatLockY = scrollY; document.documentElement.classList.add('chat-lock'); document.documentElement.classList.toggle('soft', soft);
+    if (!soft) document.body.style.top = -chatLockY + 'px';
+  }
+  logPinned = true;
+  $('#chat-term').classList.add('loading'); $('#chat-term').dataset.loading = t('termLoading');   // until the first screen arrives
+  chatViewportWatch(true);
+  chat.screenTimer = setInterval(() => pollScreen(false), 500);
+  if (talks) chat.timer = setInterval(loadChat, 1500);
+  if (innerWidth >= 768 || CHAT_ONLY) $('#chat-text').focus();
+}
+function closeChat() {
+  if (!chat) return;
+  const c = chat; chat = null;
+  c.ro?.disconnect();
+  clearInterval(c.timer); clearInterval(c.screenTimer); clearTimeout(c.fitT);
+  if (c.resized) api('api/resize', { tmux: c.id, reset: true }).catch(() => {});
+  c.term.dispose();
+  attClear();
+  chatViewportWatch(false);
+  if (document.documentElement.classList.contains('chat-lock')) {
+    document.documentElement.classList.remove('chat-lock', 'soft'); document.body.style.top = '';
+    scrollTo(0, chatLockY);   // soft lock too: iOS scrolls the page behind while the keyboard is up
+  }
+  $('#chat').hidden = true;
+  backSync();
+}
+// ── iOS Korean / Japanese IME bridge ──
+// EN: iOS composes without composition events, by deleting and re-inserting ("ㄱ" → "기" → "길"). Typing straight into
+//     xterm breaks the syllables apart, so phones type into a transparent textarea and we send only the difference:
+//     backspaces for what shrank, characters for what grew, batched over 16 ms.
+// KO: iOS 는 조합 이벤트 없이 "지웠다 다시 넣기"로 한글을 조합한다(ㄱ → 기 → 길). xterm 에 바로 치면 자모가 풀리므로
+//     폰은 투명 입력칸에 치고, 바뀐 만큼만 보낸다: 줄어든 만큼 백스페이스, 늘어난 만큼 글자(16ms 모아서).
+// JA: iOS は変換イベントなしに「消して入れ直す」で文字を組み立てる。xterm に直接打つと字がばらけるので、スマホは透明な
+//     テキスト欄に打ち、差分だけを送る: 減った分は BackSpace、増えた分は文字（16ms まとめて）。
+const isIPadOS = navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1;
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || isIPadOS;
+const IS_TOUCH = ('ontouchstart' in window || navigator.maxTouchPoints > 0) && (/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) || isIPadOS);
+const ime = $('#chat-ime');
+let imeMirror = '', imeTimer = null, imeEnter = false;
+const imeReset = () => { imeMirror = ''; ime.value = ''; };
+function imeFlush() {
+  const now = ime.value.normalize('NFC');
+  let common = 0;
+  while (common < imeMirror.length && common < now.length && imeMirror[common] === now[common]) common++;
+  const removed = imeMirror.length - common, added = now.slice(common);
+  imeMirror = now;
+  // iOS Return often arrives as a newline character rather than a keydown → send it as Enter (\r).
+  const nl = added.includes('\n'), submitted = nl || imeEnter;
+  const payload = '\x7f'.repeat(Math.max(0, removed)) + added.replace(/\n/g, '\r') + (imeEnter && !nl ? '\r' : '');
+  imeEnter = false;
+  if (payload) chatSend({ type: 'input', data: payload });
+  if (submitted) imeReset();
+}
+function imeCommit() { clearTimeout(imeTimer); if (chat && !ime.hidden) imeFlush(); imeReset(); }
+ime.addEventListener('input', () => { clearTimeout(imeTimer); imeTimer = setTimeout(imeFlush, 16); });
+const IME_CTRL = { Tab: '\t', Escape: '\x1b', ArrowUp: '\x1b[A', ArrowDown: '\x1b[B', ArrowRight: '\x1b[C', ArrowLeft: '\x1b[D',
+  Home: '\x1b[H', End: '\x1b[F', PageUp: '\x1b[5~', PageDown: '\x1b[6~' };
+ime.addEventListener('keydown', (e) => {
+  if (e.isComposing || e.keyCode === 229) {          // composing: leave it to the IME, just remember a Return
+    if (e.key === 'Enter' || e.keyCode === 13) imeEnter = true;
+    return;
+  }
+  if (e.ctrlKey || e.metaKey) {
+    const ch = e.key.length === 1 ? e.key.toLowerCase() : '';
+    if (ch >= 'a' && ch <= 'z') { e.preventDefault(); imeCommit(); chatSend({ type: 'input', data: String.fromCharCode(ch.charCodeAt(0) - 96) }); }
+    return;
+  }
+  if (e.key === 'Enter') { e.preventDefault(); imeEnter = false; imeCommit(); chatSend({ type: 'input', data: e.shiftKey ? '\n' : '\r' }); return; }
+  if (e.key === 'Backspace') { if (ime.value.length === 0) { e.preventDefault(); chatSend({ type: 'input', data: '\x7f' }); } return; }
+  const seq = IME_CTRL[e.key];
+  if (seq) { e.preventDefault(); imeCommit(); chatSend({ type: 'input', data: seq }); }
+});
+ime.addEventListener('blur', imeCommit);
+
+// When the chat log changes height (keyboard up/down), keep the view anchored to the bottom.
+// Browsers anchor to the top, which would hide what you were reading under the keyboard.
+// logPinned: the view follows the newest message until the reader scrolls away by hand (finger, wheel, scrollbar,
+// keys). A drift caused by layout alone (the popup resized on return from another app, a prompt opening, the input
+// growing) is not a reader's choice, so it must not stop the view from following (reported 2026-12-01, iPhone).
+let logPinned = true;
+{
+  const log = $('#chat-log');
+  let fromBottom = 0, handAt = 0;
+  const hand = () => { handAt = Date.now(); };
+  for (const ev of ['touchstart', 'touchmove', 'wheel', 'pointerdown']) log.addEventListener(ev, hand, { passive: true });
+  addEventListener('keydown', (e) => { if (/^(Page|Arrow(Up|Down)|Home|End)/.test(e.key) && !/^(INPUT|TEXTAREA)$/.test(e.target?.tagName || '')) hand(); }, true);
+  const remember = () => { fromBottom = Math.max(0, log.scrollHeight - log.scrollTop - log.clientHeight); };
+  log.addEventListener('scroll', () => {
+    remember();
+    if (fromBottom < 80) logPinned = true;
+    else if (Date.now() - handAt < 2500) logPinned = false;     // 2.5 s covers a flick's momentum
+  }, { passive: true });
+  new ResizeObserver(() => {
+    if (log.hidden) return;
+    log.scrollTop = logPinned ? log.scrollHeight : log.scrollHeight - log.clientHeight - fromBottom;
+  }).observe(log);
+  new MutationObserver(remember).observe(log, { childList: true });
+}
+
+// ── Bubble view ──
+// Terminal peek: slide the terminal up over the bubbles for screens that never reach the transcript (/usage …).
+// With an empty input box the key bar (esc, arrows, ⏎) still goes to the terminal, so those screens stay usable.
+function peek(on) {
+  const c = chat; if (!c || (on && c.mode !== 'talk')) return;
+  c.peek = on; c.sig = '';
+  $('.chat-screen').classList.toggle('peek', on);
+  $('#chat-peek').hidden = !on;
+  $('#chat-term').style.visibility = c.mode === 'talk' && !on ? 'hidden' : '';
+  if (on) { $('#chat-prompt').hidden = true; c.h = ''; pollScreen(true); chatFit(); }
+}
+// One ✕ closes it. If that screen is still up (blocked), also send esc to close it in the terminal.
+// If it is already gone, no esc: for a working cat esc means "stop". (No esc for a question prompt either — it would cancel it.)
+$('#peek-x').addEventListener('click', () => { if (!chat) return; if (chat.blocked) chatSend({ type: 'input', data: E }); peek(false); loadChat(); });
+function chatMode(m) {
+  chat.mode = m;
+  if (m === 'talk' && !chat.timer) chat.timer = setInterval(loadChat, 1500);   // polling stops when a chat had no transcript; restart it
+  peek(false);
+  $('#chat-log').hidden = m !== 'talk';
+  $('#chat-term').style.visibility = m === 'talk' ? 'hidden' : '';   // keeps its place for size measurement
+  if (m !== 'talk') $('#chat-prompt').hidden = true;
+  // The terminal view types straight into the terminal (no input box); the bubble view uses the box.
+  imeCommit();
+  $('#chat-form').hidden = m !== 'talk';
+  $('#chat-ime').hidden = !(m === 'term' && IS_TOUCH);
+  if (m === 'term') { chat.h = ''; pollScreen(true); chatFit(); if (!IS_TOUCH) chat.term.focus(); }
+  chatLabels();
+  if (m === 'talk') { chat.sig = ''; loadChat(); }
+}
+$('#chat-mode').addEventListener('click', () => chat && chatMode(chat.mode === 'talk' ? 'term' : 'talk'));
+function mdInline(p) {
+  return esc(p).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+    .replace(/^#{1,4} (.+)$/gm, '<b>$1</b>').replace(/\n/g, '<br>');
+}
+// Markdown tables (| a | b | + |---|---| line) become real tables; other text keeps the simple inline rules.
+function mdBlocks(p) {
+  const lines = p.split('\n'), out = [];
+  let buf = [];
+  const flush = () => { if (buf.length) { out.push(mdInline(buf.join('\n'))); buf = []; } };
+  const cells = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+  const isSep = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*\|.*\|\s*$/.test(lines[i]) && i + 1 < lines.length && isSep(lines[i + 1])) {
+      flush();
+      const head = cells(lines[i]); i += 2;
+      const rows = [];
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(cells(lines[i++]));
+      i--;
+      out.push(`<div class="mdtbl"><table><thead><tr>${head.map((h) => `<th>${mdInline(h)}</th>`).join('')}</tr></thead><tbody>` +
+        rows.map((r) => `<tr>${head.map((_, k) => `<td>${mdInline(r[k] || '')}</td>`).join('')}</tr>`).join('') + '</tbody></table></div>');
+    } else buf.push(lines[i]);
+  }
+  flush();
+  return out.join('<br>');
+}
+function md(s) {
+  return s.split('```').map((p, i) => (i % 2 ? `<pre>${esc(p.replace(/^[\w+-]*\n/, ''))}</pre>` : mdBlocks(p.trim()))).join('');
+}
+const readChat = (c) => getJSON('api/chat?tmux=' + encodeURIComponent(c.id) + (c.limit > 150 ? '&limit=' + c.limit : ''));
+// Older bubbles: scrolling to the top of the chat asks for 300 more (up to 2000; the server reads further back in the
+// transcript), keeping the view where it was.
+$('#chat-log').addEventListener('scroll', () => {
+  const c = chat, log = $('#chat-log');
+  if (!c || c.mode !== 'talk' || c.older || log.scrollTop > 60 || !c.full || c.limit >= 2000) return;
+  c.older = true; c.limit = Math.min(2000, c.limit + 300); c.sig = '';
+  const fromBottom = log.scrollHeight - log.scrollTop;
+  loadChat().finally(() => { if (chat === c) { log.scrollTop = log.scrollHeight - fromBottom; c.older = false; } });
+}, { passive: true });
+async function loadChat() {
+  const c = chat;
+  if (!c || c.mode !== 'talk' || document.hidden) return;
+  let r;
+  try { r = await readChat(c); } catch { return; }
+  if (chat !== c) return;
+  if (!r.items) {   // no transcript (shell, or agy started without a conversation id) → terminal only
+    // No transcript yet (e.g. Claude before its first turn): show the terminal, keep the chat button for later.
+    clearInterval(c.timer); c.timer = 0; if (c.kind !== 'claude' && c.kind !== 'agy') $('#chat-mode').hidden = true; chatMode('term'); return;
+  }
+  // "blocked" (another screen holds the input box) flickers briefly, e.g. while agy types a report.
+  // So the terminal never pops up or down by itself — only the battery key, a /command or "Show it" raise it,
+  // and ✕ lowers it — and the warning strip needs 3 s of blocked to appear and 3 s of clear to go.
+  {
+    const now = Date.now();
+    if (r.blocked) { c.okSince = 0; c.blkSince = c.blkSince || now; if (now - c.blkSince >= 3000) c.stuck = true; }
+    else { c.blkSince = 0; c.okSince = c.okSince || now; if (now - c.okSince >= 3000) c.stuck = false; }
+  }
+  const a = data?.agents.find((x) => x.id === c.id);
+  const working = a && a.state === 'working';
+  const last = r.items[r.items.length - 1];
+  // Queue: a sent message stays as a faded bubble until it shows up in the transcript. A working cat may take
+  // minutes to read it (Claude Code queues it), so it is never dropped on a timer. Messages written while the
+  // terminal is blocked are held and sent, in order, once that screen closes.
+  c.blocked = !!r.blocked; c.overlay = !!(r.blocked || r.prompt);
+  c.box = r.box || '';   // leftover text in the terminal input box — our message would be appended, so hold
+  const now = Date.now();
+  // Claude Code's own queue (r.waiting) is the real one: drop our copies once they appear there or in the transcript.
+  const wait = r.waiting || [];
+  c.queue = c.queue.filter((q) => q.hold || !(r.items.some((x) => x.role === 'u' && x.ts && Date.parse(x.ts) >= q.at - 2000)
+    || wait.some((w) => w.ts && Date.parse(w.ts) >= q.at - 2000)));
+  if (!working && !data?.demo) for (const q of c.queue) if (!q.hold && now - q.at > 20000) q.lost = true;   // idle, yet 20 s and not there
+  if (!r.blocked && !r.prompt && !c.box && now - c.okSince >= 1500 && !c.flushing && c.queue.some((q) => q.hold)) flushQueue(c);   // not in a brief gap
+  const sig = [r.items.length, last?.id, last?.ok, working, a?.tool, wait.length, wait[wait.length - 1]?.ts, c.queue.map((q) => q.at + (q.hold ? 'h' : q.lost ? 'l' : '')).join(), !!c.box, lang, JSON.stringify(r.prompt), c.stuck, c.peek].join('|');
+  c.full = r.more ?? r.items.length >= c.limit;   // there may be older ones to load
+  if (sig === c.sig) return;
+  c.sig = sig;
+  const log = $('#chat-log');
+  const stick = logPinned || log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  const av = `<img class="av" src="${c.avatar}" alt="">`;
+  const toolRow = (x) => `<div class="tl ${x.ok === true ? 'ok' : x.ok === false ? 'err' : 'run'}">⚙ ${esc(x.text)}</div>`;
+  const open = new Set([...log.querySelectorAll('details.tg[open]')].map((el) => el.dataset.id));   // keep expanded groups open
+  if (data?.demo && r.items.length) c.queue = c.queue.filter((q) => !r.items.some((x) => x.role === 'u' && x.text === q.text));
+  let html = r.items.map((x, i) => {
+    if (x.kind === 'tool') {
+      // A run of tool calls folds into one group (up to 3 stay as they are).
+      if (r.items[i - 1]?.kind === 'tool') return '';
+      let j = i; while (r.items[j + 1]?.kind === 'tool') j++;
+      const run = r.items.slice(i, j + 1);
+      if (run.length <= 3) return run.map(toolRow).join('');
+      const bad = run.filter((y) => y.ok === false).length;
+      return `<details class="tg" data-id="${esc(x.id)}"${open.has(x.id) ? ' open' : ''}><summary>⚙ ${esc(t('toolsN', { n: run.length }))}${bad ? ` · ✕ ${bad}` : ''} · ${esc(run[run.length - 1].text)}</summary>${run.map(toolRow).join('')}</details>`;
+    }
+    const tm = `<span class="tm">${hhmm(x.ts)}</span>`;
+    if (x.role === 's') return `<div class="note${x.err ? ' err' : ''}">${mdInline(x.text)}${tm}</div>`;   // reminders, notices, errors
+    // Images (sent by Claude or pasted by you): small in the bubble, tap to enlarge
+    const imgs = (x.paths || []).map((p) => `<img class="cimg" src="api/img?p=${encodeURIComponent(p)}" alt="" loading="lazy">`).join('');
+    const imgRow = imgs ? `<div class="cimgs">${imgs}</div>` : '';
+    if (x.role === 'u') return `<div class="msg u"><div class="bub2">${imgRow}${x.text ? md(x.text) : ''}${tm}</div></div>`;
+    if (x.kind === 'image') return `<div class="msg a">${av}<div class="bub2">${imgRow}${x.text ? md(x.text) : ''}${tm}</div></div>`;
+    const next = r.items[i + 1];
+    const showAv = !next || next.role !== 'a' || next.kind !== 'text';
+    return `<div class="msg a">${showAv ? av : '<span style="width:32px;flex:none"></span>'}<div class="bub2">${md(x.text)}${tm}</div></div>`;
+  }).join('');
+  html += wait.map((w) => `<div class="msg u pending"><div class="bub2">${md(w.text)}<span class="qs">${esc(t('qWait'))}</span></div></div>`).join('');
+  // A message with pasted images shows the local thumbnails until the real transcript bubble takes over.
+  const qImgs = (q) => (q.imgs?.length ? `<div class="cimgs">${q.imgs.map((u) => `<img class="cimg" src="${esc(u)}" alt="">`).join('')}</div>` : '');
+  html += c.queue.map((q, i) => `<div class="msg u pending${q.lost ? ' lost' : ''}"><div class="bub2">${qImgs(q)}${q.show !== undefined ? (q.show ? md(q.show) : '') : md(q.text)}<span class="qs">${esc(t(q.hold ? (c.box && !c.blocked ? 'qBox' : 'qHold') : q.lost ? 'qLost' : 'qWait'))}` +
+    `${q.hold ? `<button type="button" data-q="re" data-i="${i}" title="${esc(t('qGo'))}" aria-label="${esc(t('qGo'))}">↑</button>` : ''}` +
+    `${q.lost ? `<button type="button" data-q="re" data-i="${i}">↻</button>` : ''}${q.hold || q.lost ? `<button type="button" data-q="x" data-i="${i}">✕</button>` : ''}</span></div></div>`).join('');
+  if (working) html += `<div class="msg a typing">${av}<div class="bub2"><span class="dots"><i></i><i></i><i></i></span>${esc(toolText(a.tool) || t('st_working'))}</div></div>`;
+  log.innerHTML = html || `<div class="chat-empty">${esc(t('noChat'))}</div>`;
+  if (stick) log.scrollTop = log.scrollHeight;
+  renderPrompt(r.prompt);
+  const pb = $('#chat-prompt');
+  pb.classList.toggle('stuck', !!(c.stuck && !c.peek && !r.prompt));
+  if (c.stuck && !c.peek && !r.prompt) {
+    pb.innerHTML = `<b>${esc(t('blocked'))}</b><div class="opts"><button type="button" data-peek="show">${esc(t('peekShow'))}</button><button type="button" data-peek="esc">${esc(t('peekEsc'))}</button></div>`;
+    pb.hidden = false;
+  }
+}
+// ── Choice prompts ──
+// EN: Permission questions, AskUserQuestion options and agy approvals become buttons. Nothing is typed until you press
+//     "Send"; then the cursor is moved with ↑/↓ and the screen is re-read to confirm before Enter (the server's sig check).
+// KO: 권한 묻기·선택지·agy 승인을 단추로 보여 준다. '보내기'를 누르기 전엔 아무것도 치지 않고, 누르면 ↑/↓ 로 커서를 옮긴 뒤
+//     화면을 다시 읽어(sig) 맞을 때만 Enter 를 누른다.
+// JA: 許可の質問・選択肢・agy の承認をボタンで出す。「送る」まで何も打たず、押したら ↑/↓ でカーソルを動かし、
+//     画面を読み直して（sig）合っている時だけ Enter を押す。
+function renderPrompt(pr) {
+  const pb = $('#chat-prompt');
+  if (chat && chat.mode === 'talk' && !chat.peek && pr?.multi) { chat.prompt = pr; drawMulti(false); return; }
+  if (chat) chat.pick = null;
+  if (!chat || chat.mode !== 'talk' || chat.peek || !pr || !pr.options?.length) { pb.hidden = true; if (chat) chat.prompt = null; return; }
+  chat.prompt = pr;
+  // "Type something" / "Chat about this" open a text box; while you type, don't redraw (it would wipe the text).
+  const sp = chat.sp && chat.sp.sig === pr.sig ? chat.sp : (chat.sp = null);
+  // Tapping an option only selects it; nothing reaches the terminal until "Send my pick".
+  const sel = chat.sel && chat.sel.sig === pr.sig ? chat.sel : (chat.sel = null);
+  if (sp && !pb.hidden && pb.dataset.sig === 'sp' + pr.sig) return;
+  const fresh = !pb.dataset.sig?.endsWith(pr.sig) || pb.hidden;   // a new question scrolls back to the top
+  pb.dataset.sig = (sp ? 'sp' : '') + pr.sig;
+  pb.classList.remove('multi');
+  pb.innerHTML = `<b>${pr.keys ? '⭐ ' + esc(t('rateAsk')) : '❗ ' + esc(t('approve'))}</b>${pr.tabs ? `<div class="pq tabs">${esc(pr.tabs)}</div>` : ''}${pr.question ? `<div class="pq">${esc(pr.question)}</div>` : ''}<div class="opts">` +
+    pr.options.map((o, i) => {
+      const kind = SP_KIND(o.label);
+      return `<button type="button" ${kind ? `data-sp="${kind}" data-i="${i}"` : `data-sel="${i}"`} class="${sp?.idx === i || (!sp && sel?.idx === i) ? 'on' : ''}"><span class="n">${esc(o.n)}</span>${esc(kind ? t(kind === 'type' ? 'mType' : 'mChat') : o.label)}</button>` +
+        (sp?.idx === i ? `<textarea id="mk-text" rows="2" placeholder="${esc(t('mTypePh'))}"></textarea><button type="button" data-sp="send" class="submit">▶ ${esc(t(kind === 'chat' ? 'mChatSend' : 'spSend'))}</button>` : '');
+    }).join('') +
+    (sp ? '' : `<button type="button" data-opt="go" class="submit"${sel ? '' : ' disabled'}>${sel ? '▶ ' + esc(t('spSend')) : esc(t('mNone'))}</button>`) +
+    `<div class="mk-foot">${navHTML(pr)}${pr.keys ? '' : `<button type="button" data-opt="esc" class="esc">${esc(t('cancel'))}</button>`}</div></div>${chat.multiMsg ? `<div class="pq">${esc(chat.multiMsg)}</div>` : ''}`;
+  pb.hidden = false;
+  if (fresh) pb.scrollTop = 0;
+  if (sp) { const ta = $('#mk-text'); ta.value = sp.text || ''; ta.focus({ preventScroll: true }); }
+}
+// Several questions (a tab strip on top): previous / next, like ←/→ in the terminal.
+const navHTML = (pr) => (pr.tabs ? `<button type="button" data-nav="L" class="esc">◀ ${esc(t('mBack'))}</button><button type="button" data-nav="R" class="esc">${esc(t('mNext'))} ▶</button>` : '');
+const SP_KIND = (label) => (/^type something\.?$/i.test(label.trim()) ? 'type' : /^chat about this\.?$/i.test(label.trim()) ? 'chat' : '');
+const readPrompt = async (c) => { try { return (await readChat(c)).prompt; } catch { return null; } };
+const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+const arrows = async (diff) => { const key = diff > 0 ? `${E}[B` : `${E}[A`; for (let i = 0; i < Math.abs(diff); i++) { chatSend({ type: 'input', data: key }); await nap(130); } };
+const oneLine = (x) => x.replace(/\s*\n\s*/g, ' ').trim();
+// Single choice + "Type something" / "Chat about this": move the cursor to that row, re-read the screen,
+// and only go on if it really is there.  Type = type on that row and Enter.  Chat = Enter to close the
+// question, then the queue sends the words once the input box is back.
+async function sendSpecial() {
+  const c = chat, pr = c?.prompt, sp = c?.sp;
+  if (!c || !pr || !sp || sp.busy) return;
+  const text = ($('#mk-text')?.value || '').trim();
+  if (!text) return;
+  sp.busy = true; c.multiMsg = '';
+  $('#chat-prompt').querySelectorAll('button, textarea').forEach((b) => (b.disabled = true));
+  let now = await readPrompt(c), ok = false;
+  if (chat === c && now && !now.multi && now.sig === pr.sig) {
+    await arrows(sp.idx - now.cursor); await sendChain; await nap(350);
+    now = await readPrompt(c);
+    ok = chat === c && !!now && !now.multi && now.options?.length === pr.options.length && now.cursor === sp.idx;
+  }
+  if (chat !== c) return;
+  if (ok && sp.kind === 'type') { chatSend({ type: 'paste', data: oneLine(text) }); await nap(700); chatSend({ type: 'input', data: '\r' }); }
+  if (ok && sp.kind === 'chat') { chatSend({ type: 'input', data: '\r' }); c.queue.push({ text, at: Date.now(), hold: true }); }
+  if (!ok) c.multiMsg = t('mMiss');
+  c.sp = null; c.sig = ''; $('#chat-prompt').dataset.sig = '';
+  await nap(500); loadChat();
+}
+// ── Multi-select (Claude asked with multiSelect): pick everything on the phone first, then one "Send" applies it
+// in the terminal row by row, re-reading the screen after every step.
+function drawMulti(force) {
+  const c = chat, pr = c.prompt, pb = $('#chat-prompt');
+  if (!c.pick || c.pick.sig !== pr.sig) { c.pick = { sig: pr.sig, on: pr.rows.map((r) => !!r.on), open: '', text: '', busy: false, msg: '' }; force = true; setTimeout(() => ($('#chat-prompt').scrollTop = 0), 0); }
+  const pk = c.pick;
+  if (!force && !pb.hidden && pb.dataset.sig === 'm' + pr.sig) return;   // don't wipe a text box being typed in
+  pb.dataset.sig = 'm' + pr.sig;
+  pb.classList.remove('stuck'); pb.classList.add('multi');
+  const dis = pk.busy ? ' disabled' : '';
+  const rowHTML = (r, i) => {
+    if (r.kind === 'submit') return '';
+    if (r.role === 'chat') return '';
+    if (r.role === 'type') return `<button type="button" data-mk="type" class="ck${pk.open === 'type' ? ' on' : ''}"${dis}><span class="n">✎</span><span class="lb">${esc(t('mType'))}</span></button>` +
+      (pk.open === 'type' ? `<textarea id="mk-text" rows="2" placeholder="${esc(t('mTypePh'))}"${dis}></textarea>` : '');
+    const d = pr.ask?.options[i]?.description || r.desc;
+    return `<button type="button" data-mk="t${i}" class="ck${pk.on[i] ? ' on' : ''}"${dis}><span class="n">${r.check ? (pk.on[i] ? '☑' : '☐') : esc(r.n)}</span><span class="lb">${esc(r.label)}${d ? `<small>${esc(d)}</small>` : ''}</span></button>`;
+  };
+  const hasChat = pr.rows.some((r) => r.role === 'chat');
+  pb.innerHTML = `<b>❗ ${esc(t('approve'))} <small>${esc(t('mMany'))}</small></b>${pr.tabs ? `<div class="pq tabs">${esc(pr.tabs)}</div>` : ''}<div class="pq">${esc(pr.ask?.question || pr.question)}</div><div class="opts">` +
+    pr.rows.map(rowHTML).join('') +
+    `<button type="button" data-mk="send" class="submit"${dis}></button>` +
+    (pk.open === 'chat' ? `<textarea id="mk-text" rows="2" placeholder="${esc(t('mTypePh'))}"${dis}></textarea><button type="button" data-mk="chatsend" class="submit"${dis}>▶ ${esc(t('mChatSend'))}</button>` : '') +
+    `<div class="mk-foot">${navHTML(pr)}${hasChat ? `<button type="button" data-mk="chat" class="esc${pk.open === 'chat' ? ' on' : ''}"${dis}>${esc(t('mChat'))}</button>` : ''}<button type="button" data-opt="esc" class="esc"${dis}>${esc(t('cancel'))}</button></div></div>` +
+    (pk.busy ? `<div class="pq">${esc(t('mBusy'))}</div>` : pk.msg ? `<div class="pq">${esc(pk.msg)}</div>` : '');
+  pb.hidden = false;
+  const ta = $('#mk-text');
+  if (ta) { ta.value = pk.text; if (!pk.busy) ta.focus({ preventScroll: true }); }
+  multiCount();
+}
+function multiCount() {
+  const c = chat, pr = c?.prompt, pk = c?.pick, b = $('#chat-prompt [data-mk="send"]');
+  if (!pr?.multi || !pk || !b) return;
+  const n = pr.rows.filter((r, i) => r.check && r.role !== 'type' && pk.on[i]).length + (pk.open === 'type' && pk.text.trim() ? 1 : 0);
+  b.textContent = n ? '▶ ' + t('mPick', { n }) : t('mNone');
+  b.disabled = pk.busy || !n;
+}
+$('#chat-prompt').addEventListener('input', (e) => {
+  if (e.target.id !== 'mk-text' || !chat) return;
+  if (chat.pick) { chat.pick.text = e.target.value; multiCount(); } else if (chat.sp) chat.sp.text = e.target.value;
+});
+async function applyMulti(kind) {
+  const c = chat, pr = c?.prompt, pk = c?.pick;
+  if (!c || !pr?.multi || !pk || pk.busy) return;
+  const text = pk.text.trim();
+  if (kind === 'chat' && !text) return;
+  pk.busy = true; pk.msg = ''; drawMulti(true);
+  const same = (p) => !!p?.multi && p.sig === pr.sig;
+  // Move the cursor to a row and confirm by re-reading (one retry). If it can't be confirmed, press nothing.
+  const go = async (row) => {
+    for (let k = 0; k < 2; k++) {
+      const now = await readPrompt(c);
+      if (chat !== c || !same(now)) return false;
+      if (now.cur === row) return true;
+      await arrows(row - now.cur); await sendChain; await nap(350);
+    }
+    const now = await readPrompt(c);
+    return chat === c && same(now) && now.cur === row;
+  };
+  const idx = (role) => pr.rows.findIndex((r) => (role === 'submit' ? r.kind === 'submit' : r.role === role));
+  let ok = true;
+  if (kind === 'chat') {
+    ok = idx('chat') >= 0 && await go(idx('chat'));
+    if (ok) { chatSend({ type: 'input', data: '\r' }); c.queue.push({ text, at: Date.now(), hold: true }); }   // sent by the queue once the input box is back
+  } else {
+    for (let i = 0; ok && i < pr.rows.length; i++) {
+      const r = pr.rows[i];
+      if (!r.check || r.role === 'type') continue;
+      let now = await readPrompt(c);
+      if (chat !== c || !same(now)) { ok = false; break; }
+      if (!!now.rows[i].on === pk.on[i]) continue;
+      ok = await go(i);
+      if (!ok) break;
+      chatSend({ type: 'input', data: '\r' }); await sendChain; await nap(450);
+      now = await readPrompt(c);
+      ok = chat === c && same(now) && !!now.rows[i].on === pk.on[i];
+    }
+    if (ok && pk.open === 'type' && text) { ok = idx('type') >= 0 && await go(idx('type')); if (ok) { chatSend({ type: 'paste', data: oneLine(text) }); await nap(700); } }
+    if (ok) { ok = await go(idx('submit')); if (ok) chatSend({ type: 'input', data: '\r' }); }
+  }
+  if (chat !== c) return;
+  pk.busy = false;
+  if (ok) c.pick = null; else pk.msg = t('mMiss');
+  c.sig = ''; $('#chat-prompt').dataset.sig = '';
+  await nap(500); loadChat();
+}
+// Single choice: move the cursor to the option (↑/↓) and press Enter — works for unnumbered agy menus too.
+// Right before pressing, re-read the screen and check it is the same question (sig); if it changed, show the new one.
+async function pickOption(idx) {
+  const c = chat, pr = c?.prompt;
+  if (!c || !pr) return;
+  if (pr.multi) {   // only Cancel (Esc) comes here
+    const now = await readPrompt(c);
+    if (chat === c && idx === 'esc' && now?.multi && now.sig === pr.sig) { chatSend({ type: 'input', data: E }); $('#chat-prompt').hidden = true; c.prompt = null; }
+    return;
+  }
+  const pb = $('#chat-prompt');
+  pb.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  const now = await readPrompt(c);
+  if (chat !== c) return;
+  if (!now || now.sig !== pr.sig) { c.sig = ''; renderPrompt(now); return; }
+  if (pr.keys) {   // one key per answer (Claude Code's session rating); Cancel presses its "Dismiss" key, never Esc
+    const o = idx === 'esc' ? now.options.find((x) => x.n === 0) : now.options[idx];
+    if (o) chatSend({ type: 'input', data: o.key });
+    pb.hidden = true; pb.dataset.sig = ''; c.prompt = null; c.sel = null; c.sig = '';
+    return;
+  }
+  if (idx === 'esc') { chatSend({ type: 'input', data: E }); pb.hidden = true; c.prompt = null; return; }
+  await arrows(idx - now.cursor);
+  await nap(200);
+  if (chat !== c) return;
+  chatSend({ type: 'input', data: '\r' });
+  pb.hidden = true; pb.dataset.sig = ''; c.prompt = null; c.sel = null; c.sig = '';
+}
+$('#chat-prompt').addEventListener('click', (e) => {
+  const p = e.target.closest('button[data-peek]');
+  if (p && chat) { if (p.dataset.peek === 'show') chatMode('term') /* full terminal view, not the peek popup */; else { chatSend({ type: 'input', data: E }); $('#chat-prompt').hidden = true; } return; }
+  const mk = e.target.closest('button[data-mk]');
+  if (mk && chat?.pick && !chat.pick.busy) {
+    const pk = chat.pick, k = mk.dataset.mk;
+    if (k === 'send') { applyMulti('send'); return; }
+    if (k === 'chatsend') { applyMulti('chat'); return; }
+    if (k === 'type' || k === 'chat') pk.open = pk.open === k ? '' : k;
+    else pk.on[+k.slice(1)] = !pk.on[+k.slice(1)];
+    drawMulti(true); return;
+  }
+  const nv = e.target.closest('button[data-nav]');
+  if (nv && chat?.prompt) {   // previous / next question: only while that prompt is still on screen
+    const c = chat, pr = c.prompt;
+    readPrompt(c).then((now) => {
+      if (chat !== c || !now || now.sig !== pr.sig) { c.sig = ''; loadChat(); return; }
+      chatSend({ type: 'input', data: nv.dataset.nav === 'L' ? `${E}[D` : `${E}[C` });
+      c.sel = c.sp = c.pick = null; c.sig = ''; $('#chat-prompt').dataset.sig = '';
+      setTimeout(loadChat, 500);
+    });
+    return;
+  }
+  const sl = e.target.closest('button[data-sel]');
+  if (sl && chat?.prompt) { chat.sp = null; chat.sel = { sig: chat.prompt.sig, idx: +sl.dataset.sel }; $('#chat-prompt').dataset.sig = ''; renderPrompt(chat.prompt); return; }
+  const spb = e.target.closest('button[data-sp]');
+  if (spb && chat?.prompt) {
+    if (spb.dataset.sp === 'send') { sendSpecial(); return; }
+    const i = +spb.dataset.i;
+    chat.sp = chat.sp?.idx === i ? null : { idx: i, kind: spb.dataset.sp, sig: chat.prompt.sig, text: '' };
+    $('#chat-prompt').dataset.sig = ''; renderPrompt(chat.prompt); return;
+  }
+  const b = e.target.closest('button[data-opt]'); if (!b) return;
+  if (b.dataset.opt === 'go') { if (chat?.sel) pickOption(chat.sel.idx); return; }
+  pickOption(b.dataset.opt === 'esc' ? 'esc' : +b.dataset.opt);
+});
+
+// ── Phone keyboard handling ──
+// EN: Keep the popup inside the part of the screen the keyboard leaves visible. Details and measured cases below.
+// KO: 키보드가 가리지 않는 부분에 팝업이 들어가게 줄인다. 실측한 경우는 아래에.
+// JA: キーボードに隠れない部分にポップアップを収める。実測したケースは下に。
+// iOS doesn't shrink the layout viewport for the keyboard, so we measure with visualViewport. Measured on an
+// iPhone home-screen app, the keyboard shows up in one of two ways:
+//   (a) nothing shrinks: innerHeight and visualViewport.height stay at full height (or report nonsense)
+//   (b) the whole window shrinks and scrolls up (innerHeight 506, scrollY 391, pageTop 391, but offsetTop 388 —
+//       the shift is counted twice, so using offsetTop puts the popup 388 px too low)
+// So: visible top = pageTop − scrollY (0 in case (b) too), visible height = innerHeight, except when typing and
+// innerHeight never shrank (case a): then subtract an estimated keyboard (43% portrait, 55% landscape).
+// Elsewhere, visualViewport.height is used when it is sane.
+let kbState = 'none';       // during one typing session: none → shown (saw it shrink) → hidden (came back)
+let fullH = 0, fullW = 0;   // full window height without a keyboard (largest seen) and the width it was seen at
+function chatViewport() {
+  const box = $('#chat');
+  if (CHAT_ONLY) return;   // a desktop chat window: CSS sizes it
+  if (!chat || innerWidth >= 768) { if (!box.classList.contains('deskwin')) box.style.top = box.style.height = box.style.bottom = ''; return; }
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const typing = ['chat-text', 'chat-ime'].includes(document.activeElement?.id) && matchMedia('(pointer: coarse)').matches;
+  if (fullW !== innerWidth) { fullW = innerWidth; fullH = 0; }            // rotated: measure again
+  fullH = Math.max(fullH, innerHeight);
+  // No text field of the popup has focus → there is no keyboard, whatever the numbers say: fill the screen.
+  // iOS home-screen apps often keep reporting the shrunken window (innerHeight ~568, the page still shifted up) after
+  // the keyboard has gone, and the popup stayed half height with the office showing below it (recording 2026-12-02).
+  // A scroll back to where the page was makes Safari measure the window again.
+  const ae = document.activeElement;
+  const editing = !!ae?.closest?.('#chat') && /^(INPUT|TEXTAREA)$/.test(ae.tagName) && matchMedia('(pointer: coarse)').matches;
+  if (!editing && !vkOn()) {
+    kbState = 'none';
+    const home = 0;      // the page is locked one screen tall while the popup is open (html.chat-lock); closeChat restores the scroll
+    const stale = innerHeight < fullH - 100 || Math.abs(scrollY - home) > 1 || (vv.offsetTop || 0) > 1;
+    if (IS_IOS && stale) scrollTo(0, home);
+    box.style.top = '0px'; box.style.bottom = '0px'; box.style.height = 'auto';
+    if (typeof data !== 'undefined' && data?.diag) diagViewport({ path: 'idle', stale, typing, kbState, hwKb, fullH });
+    return;
+  }
+  // With an external keyboard only a thin bar appears at the bottom → shrink by ~70 px.
+  const kbGuess = !typing ? 0 : hwKb ? 70 : Math.round(fullH * (fullH > innerWidth ? 0.43 : 0.55));
+  // The page itself is locked while a phone chat is open (html.chat-lock), so iOS can't scroll the document to show the
+  // input; only the visual viewport moves. Then visualViewport offsetTop/height describe the visible area directly.
+  // (The old pageTop−scrollY path, from when the office lived in an iframe, fought the document scroll and made the
+  // popup flip between "full size behind the keyboard" and "squashed to the input row".)
+  const sane = vv.height > 150 && vv.height <= innerHeight + 1;
+  const vvShrunk = sane && vv.height < fullH - 100;
+  // Measured on an iPhone home-screen app (2026-11-28, MEOWFFICE_DIAG): with the keyboard up, innerHeight itself drops
+  // (956 → 568) and iOS still reports offsetTop/scrollY 326. The layout viewport already IS the visible area then, so
+  // top must be 0 — using offsetTop pushed the popup up under the status bar and squashed it to 242 px.
+  const layoutShrunk = innerHeight < fullH - 100;
+  const pt = layoutShrunk ? 0 : vvShrunk ? vv.offsetTop : vv.pageTop - scrollY;
+  let seeTop = Number.isFinite(pt) && pt > 0 && pt < innerHeight ? pt : 0;
+  let seeH = layoutShrunk ? innerHeight : vvShrunk || (!IS_IOS && sane) ? vv.height : innerHeight;
+  // The keyboard can go away while focus stays in the box (screenshot, the keyboard's ✓); innerHeight returns to
+  // full then. If it shrank earlier in this session and came back, treat the keyboard as gone. If it never
+  // shrank (case a), subtract the estimate — a box hidden behind the keyboard is worse than empty space.
+  if (!typing) kbState = 'none';
+  else if (innerHeight < fullH - 100) { kbState = 'shown'; if (hwKb) { hwKb = false; hwAt = 0; } }   // really shrank: on-screen keyboard
+  else if (kbState === 'shown') kbState = 'hidden';
+  if (typing && !vvShrunk && seeH > fullH - 100) seeH = fullH - (kbState === 'hidden' ? 0 : kbGuess);
+  // Android Chrome/Edge (VirtualKeyboard API): with overlaysContent on, nothing resizes and the browser tells us the
+  // keyboard's real rectangle — use it directly instead of any of the guesses above.
+  const vk = vkOn() ? navigator.virtualKeyboard.boundingRect : null;
+  if (vk) { seeTop = 0; seeH = vk.height > 0 ? Math.max(160, Math.min(innerHeight, vk.top || innerHeight) ) : innerHeight; }
+  const top = Math.max(0, seeTop);
+  const bottom = Math.min(innerHeight, seeTop + seeH);
+  box.style.bottom = 'auto';
+  if (layoutShrunk && !vk) {
+    // iOS home-screen app with the keyboard up (measured 2026-11-28, iPhone, Chrome and Safari web apps alike):
+    // innerHeight is 568 and bottom:0 sits right above the keyboard, but top:0 still points 326 px above the screen
+    // (offsetTop/scrollY = 326). Rather than trusting either number, place the box, measure where it landed and
+    // shift it so it fills exactly [innerHeight - H, innerHeight] in the same coordinates the bottom bar uses.
+    const H = Math.max(160, innerHeight);
+    box.style.top = '0px'; box.style.height = H + 'px';
+    const landed = box.getBoundingClientRect().top, want = innerHeight - H;
+    box.style.top = Math.round(want - landed) + 'px';
+  } else if (top === 0 && bottom >= innerHeight - 1) {
+    // No keyboard: pin both edges. iOS home-screen apps report innerHeight 62 px short of the screen (894 of 956),
+    // so a height of innerHeight left a black strip under the input; bottom:0 reaches the real bottom (like the city).
+    box.style.top = '0px'; box.style.bottom = '0px'; box.style.height = 'auto';
+  } else {
+    box.style.top = top + 'px';
+    box.style.height = Math.max(160, bottom - top) + 'px';
+  }
+  if (typeof data !== 'undefined' && data?.diag) diagViewport({ path: layoutShrunk && !vk ? 'shrunk' : (top === 0 && bottom >= innerHeight - 1) ? 'full' : 'sized', vkH: vk ? Math.round(vk.height) : -1, layoutShrunk, typing, kbState, hwKb, fullH, kbGuess, sane, vvShrunk, pt, seeTop, seeH, top, bottom });
+}
+// Layout diagnostics (server started with MEOWFFICE_DIAG=1): post the numbers behind each popup placement, deduped.
+let diagSig = '', diagN = 0;
+function diagViewport(m) {
+  const vv = window.visualViewport || {};
+  const r = (el) => { const b = el?.getBoundingClientRect(); return b ? Math.round(b.top) + '/' + Math.round(b.bottom) : ''; };
+  const rec = { ...m, ae: document.activeElement?.id || document.activeElement?.tagName || '', iw: innerWidth, ih: innerHeight, vvH: Math.round(vv.height), vvT: Math.round(vv.offsetTop), vvPT: Math.round(vv.pageTop),
+    sy: Math.round(scrollY), docST: Math.round(document.scrollingElement?.scrollTop || 0), bodyTop: document.body.style.top,
+    box: r($('#chat')), dch: document.documentElement.clientHeight, html: r(document.documentElement), body: r(document.body),
+    scrH: screen.height, lock: document.documentElement.classList.contains('chat-lock') ? (document.documentElement.classList.contains('soft') ? 'soft' : 'fixed') : '', lvh: (() => { const t = document.createElement('div'); t.style.cssText = 'position:fixed;top:0;height:100lvh;width:1px;visibility:hidden'; document.body.append(t); const h = Math.round(t.getBoundingClientRect().height); t.remove(); return h; })(), head: r($('#chat .chat-head') || $('#chat header')), bar: r($('#bar')), act: document.activeElement?.id || '', standalone: !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches),
+    ua: /CriOS/.test(navigator.userAgent) ? 'ios-chrome' : /FxiOS/.test(navigator.userAgent) ? 'ios-firefox' : /iPhone|iPad/.test(navigator.userAgent) ? 'ios-safari' : /Android/.test(navigator.userAgent) ? 'android' : 'other' };
+  const sig = JSON.stringify(rec); if (sig === diagSig || diagN > 400) return; diagSig = sig; diagN++;
+  fetch('api/diag', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rec) }).catch(() => {});
+}
+// External keyboard detection: a real keyboard's keydown carries a key code (KeyA, Space…); the on-screen one
+// sends nothing or "Unidentified". We trust "external" for 3 minutes after the last such key, and drop it on any
+// sign of the on-screen keyboard: a keydown without code, text arriving without a key, or the window shrinking.
+// When in doubt, shrink more: a covered input box is worse than empty space.
+const HW_TRUST = 180000;
+let hwAt = 0, hwKb = false;
+hwAt = +ls('mw.hwkbAt') || 0;
+hwKb = Date.now() - hwAt < HW_TRUST;
+function setHw(on) {
+  hwAt = on ? Date.now() : 0;
+  ls('mw.hwkbAt', String(hwAt));
+  if (on === hwKb) return;
+  hwKb = on;
+  chatViewport();
+}
+for (const id of ['#chat-text', '#chat-ime']) {
+  $(id).addEventListener('keydown', (e) => {
+    if (!matchMedia('(pointer: coarse)').matches) return;
+    setHw(!!e.code && e.code !== 'Unidentified');
+  }, true);
+  $(id).addEventListener('input', () => { if (hwKb && Date.now() - hwAt > 400) setHw(false); }, true);
+  $(id).addEventListener('focus', () => { if (hwKb && Date.now() - hwAt >= HW_TRUST) setHw(false); }, true);
+}
+// VirtualKeyboard API (Chromium on Android; Safari has none). Turned on only while the phone chat popup is open, so the
+// rest of the page keeps the browser's normal keyboard behaviour.
+const vkApi = () => (navigator.virtualKeyboard && 'overlaysContent' in navigator.virtualKeyboard) ? navigator.virtualKeyboard : null;
+const vkOn = () => !!(vkApi()?.overlaysContent);
+function chatViewportWatch(on) {
+  const f = on ? 'addEventListener' : 'removeEventListener';
+  const vkb = vkApi();
+  if (vkb && !CHAT_ONLY && matchMedia('(pointer: coarse)').matches) {
+    try { vkb.overlaysContent = on; } catch { /* not allowed here: fall back to the viewport numbers */ }
+    vkb[f]('geometrychange', chatViewport);
+  }
+  window.visualViewport?.[f]('resize', chatViewport);
+  window.visualViewport?.[f]('scroll', chatViewport);
+  window[f]('scroll', chatViewport, { passive: true });
+  window[f]('resize', chatViewport);
+  // Coming back from another app, iOS can bring the keyboard back (or drop it) without any focus, resize or scroll
+  // event, and the popup then keeps the size it was given for the old numbers: the input row ends up cut off with the
+  // office showing under it (reported 2026-12-01, iPhone). So measure again on return, and keep checking while open.
+  document[f]('visibilitychange', chatViewportBack);
+  window[f]('pageshow', chatViewportBack);
+  window[f]('focus', chatViewportBack);
+  clearInterval(vpTick); vpTick = 0;
+  if (on && matchMedia('(pointer: coarse)').matches) vpTick = setInterval(() => { if (!document.hidden) chatViewport(); }, 700);
+  chatViewport();
+}
+let vpTick = 0;
+function chatViewportBack() {
+  if (document.hidden) return;
+  kbState = 'none';                                  // what we saw before leaving says nothing about the keyboard now
+  [0, 150, 400, 900, 1600].forEach((ms) => setTimeout(chatViewport, ms));
+}
+// Re-measure when the keyboard comes and goes (focus) — some devices send no resize event.
+for (const ev of ['focus', 'blur']) for (const id of ['#chat-text', '#chat-ime']) {
+  $(id).addEventListener(ev, () => [0, 120, 350, 800, 1500].forEach((ms) => setTimeout(chatViewport, ms)));
+}
+// Any other field in the popup (a prompt's text box) losing or gaining focus moves the keyboard too.
+for (const ev of ['focusin', 'focusout']) $('#chat').addEventListener(ev, () => [0, 350, 800].forEach((ms) => setTimeout(chatViewport, ms)));
+
+// The sheet opens on top of the chat; in a desktop chat window the main page opens it.
+$('#chat-info').addEventListener('click', () => { if (!chat) return; if (CHAT_ONLY) cwUp({ chatWin: 'info' }); else openAgent(chat.id); });
+$('#chat-close').addEventListener('click', () => { if (!CHAT_ONLY) closeChat(); });   // chat window: minimise (chatwin.js)
+$('#chat-retry').addEventListener('click', () => { if (chat) { chat.fails = 0; $('#chat-lost').hidden = true; chat.h = ''; pollScreen(true); loadChat(); } });
+$('#chat-keys').innerHTML = KEYS.map(([k, , title], i) =>
+  `<button type="button" data-k="${i}"${title ? ` title="${esc(title)}" aria-label="${esc(title)}"` : ''}>${k.startsWith('<svg') ? k : esc(k)}</button>`).join('');
+// Mouse wheel for programs that take the mouse (Claude Code scrolls its own screen): SGR wheel reports.
+function chatWheel(lines) {
+  const c = chat; if (!c) return;
+  const one = `${E}[<${lines > 0 ? 64 : 65};${Math.max(1, c.term.cols >> 1)};${Math.max(1, c.term.rows >> 1)}M`;
+  let left = Math.min(Math.abs(lines), 120);
+  const pump = () => {
+    if (left <= 0 || chat !== c) return;
+    const n = Math.min(left, 10); left -= n;
+    chatSend({ type: 'input', data: one.repeat(n), keepMode: true });
+    if (left > 0) setTimeout(pump, 60);
+  };
+  pump();
+}
+// Scrolling the terminal view itself: mouse wheel (desktop) or a finger drag (phone) scroll the pane's history — tmux
+// copy-mode, or wheel reports when the program takes the mouse (Claude Code scrolls its own screen). xterm never sees
+// these events (it would turn them into ↑/↓ keys). Lines are gathered and sent every 80 ms.
+let tScroll = { acc: 0, t: 0, y: null, mouse: null, at: 0 };
+function termScroll(px) {
+  const c = chat; if (!c) return;
+  const ch = ($('#chat-term').clientHeight / Math.max(1, c.term.rows)) || 16;
+  tScroll.acc += px / ch;
+  if (tScroll.t) return;
+  tScroll.t = setTimeout(async () => {
+    tScroll.t = 0;
+    const n = Math.trunc(tScroll.acc); if (!n || chat !== c) return;
+    tScroll.acc -= n;
+    if (tScroll.mouse === null || Date.now() - tScroll.at > 3000) { tScroll.mouse = await paneMouse(); tScroll.at = Date.now(); }
+    if (chat !== c) return;
+    if (tScroll.mouse) chatWheel(n); else post('api/scroll', { tmux: c.id, lines: n });
+    setTimeout(() => pollScreen(true), 120);
+  }, 80);
+}
+{
+  const el = $('#chat-term').parentElement;   // .chat-screen: on phones the IME textarea lies over the terminal
+  // Only over the terminal itself: the chat bubbles live in the same box and scroll normally.
+  const onTerm = (e) => chat && termVisible() && !e.target.closest('#chat-log, .chat-peek, .chat-lost');
+  el.addEventListener('wheel', (e) => {
+    if (!onTerm(e)) return;
+    e.preventDefault(); e.stopPropagation();
+    termScroll(-(e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * el.clientHeight : e.deltaY));   // up = back in time
+  }, { capture: true, passive: false });
+  el.addEventListener('touchstart', (e) => { tScroll.y = e.touches.length === 1 && onTerm(e) ? e.touches[0].clientY : null; }, { capture: true, passive: true });
+  el.addEventListener('touchmove', (e) => {
+    if (tScroll.y == null || e.touches.length !== 1) return;
+    const y = e.touches[0].clientY, dy = y - tScroll.y; tScroll.y = y;
+    e.preventDefault(); e.stopPropagation();
+    termScroll(dy);   // drag down = back in time
+  }, { capture: true, passive: false });
+  el.addEventListener('touchend', () => { tScroll.y = null; }, { capture: true, passive: true });
+}
+async function paneMouse() {
+  try { return (await getJSON('api/panestate?tmux=' + encodeURIComponent(chat.id))).mouse; } catch { return false; }
+}
+async function chatSpecial(what) {
+  if (!chat) return;
+  if (what === '@usage') { chatSend({ type: 'input', data: '/usage' }); setTimeout(() => chatSend({ type: 'input', data: '\r' }), 120); chatMode('term'); return; }   // full terminal view, not the peek popup
+  const mouse = await paneMouse();
+  const c = chat; if (!c) return;
+  if (what === '@copy-exit') {          // leave history and jump to the live screen
+    if (mouse) chatWheel(-120); else post('api/scroll', { tmux: c.id, exit: true });
+  } else {
+    const pages = what === '@pageup' ? 1 : -1;   // one screen at a time
+    if (mouse) chatWheel(pages * Math.max(5, Math.round(c.term.rows / 3)));
+    else post('api/scroll', { tmux: c.id, pages });
+  }
+  setTimeout(() => pollScreen(true), 150);
+}
+// Keep focus (and the phone keyboard) in the input box while tapping the key bar.
+$('#chat-keys').addEventListener('mousedown', (e) => e.preventDefault());
+$('#chat-keys').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  imeCommit();   // finish any composition first
+  b.classList.add('pressed'); setTimeout(() => b.classList.remove('pressed'), 160);
+  const [label, seq] = KEYS[+b.dataset.k];
+  // In the bubble view, text keys (newline, send, delete, cursor) act on the input box while it has text.
+  if (chat?.mode === 'talk' && boxKey(label)) return;
+  if (seq.startsWith('@')) chatSpecial(seq); else chatSend({ type: 'input', data: seq });
+});
+// Key bar → input box. Returns true when handled (not sent to the terminal).
+function boxKey(label) {
+  const ta = $('#chat-text'), v = ta.value, a = ta.selectionStart ?? v.length, z = ta.selectionEnd ?? v.length;
+  const put = (text, pos) => { ta.value = text; ta.setSelectionRange(pos, pos); ta.dispatchEvent(new Event('input', { bubbles: true })); ta.focus({ preventScroll: true }); };
+  if (label === '↵LF') { put(v.slice(0, a) + '\n' + v.slice(z), a + 1); return true; }            // newline always goes in the box
+  if (label === '⏎') { if (!v && !att.length) return false; chatSubmit(); return true; }                          // text → send it; empty → Enter in the terminal
+  if (!v) return false;
+  if (label === '⌫') { if (a !== z) put(v.slice(0, a) + v.slice(z), a); else if (a > 0) put(v.slice(0, a - 1) + v.slice(a), a - 1); return true; }
+  if (label === '←') { put(v, Math.max(0, a - 1)); return true; }
+  if (label === '→') { put(v, Math.min(v.length, z + 1)); return true; }
+  if (label === 'Home') { put(v, v.lastIndexOf('\n', a - 1) + 1); return true; }
+  if (label === 'End') { const e = v.indexOf('\n', z); put(v, e < 0 ? v.length : e); return true; }
+  return false;
+}
+function sendText(text) {
+  chatSend({ type: 'paste', data: text });
+  setTimeout(() => chatSend({ type: 'input', data: '\r' }), 120);
+}
+async function flushQueue(c) {
+  c.flushing = true;
+  for (const q of c.queue.filter((x) => x.hold)) {
+    if (chat !== c || c.blocked || c.box || c.prompt) break;
+    q.hold = false; q.at = Date.now(); sendText(q.text);
+    await nap(700);
+  }
+  c.flushing = false; c.sig = '';
+}
+$('#chat-log').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-q]'); if (!b || !chat) return;
+  const q = chat.queue[+b.dataset.i]; if (!q) return;
+  if (b.dataset.q === 're') { q.lost = q.hold = false; q.at = Date.now(); sendText(q.text); }   // ↻ resend · ↑ send a held one now
+  else chat.queue.splice(+b.dataset.i, 1);
+  chat.sig = ''; loadChat();
+});
+// ── Image viewer
+// EN: Tapping a chat image opens it full screen. Tap the image for 1:1 zoom, tap outside / ✕ / Esc to close.
+//     Esc is caught in the capture phase so it closes the viewer instead of reaching the terminal.
+// KO: 대화 속 그림을 누르면 화면 가득 띄운다. 그림을 누르면 원래 크기, 바깥·✕·Esc 로 닫는다.
+//     Esc 는 캡처 단계에서 잡아 터미널로 가지 않고 보기 창만 닫는다.
+// JA: 会話の画像をタップすると全画面で開く。画像をタップで等倍、外側・✕・Esc で閉じる。
+//     Esc はキャプチャ段階で受け、ターミナルには送らずビューアだけを閉じる。
+$('#chat-log').addEventListener('click', (e) => {
+  const im = e.target.closest('img.cimg'); if (!im) return;
+  let lb = $('#lightbox');
+  if (!lb) {
+    lb = document.createElement('div'); lb.id = 'lightbox';
+    lb.innerHTML = `<button type="button" class="lb-x" aria-label="${esc(t('close'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M7 7h1v1h-1zM7 14h1v1h-1zM8 8h1v1h-1zM8 13h1v1h-1zM9 9h1v1h-1zM9 12h1v1h-1zM10 10h1v1h-1zM10 11h1v1h-1zM11 10h1v1h-1zM11 11h1v1h-1zM12 9h1v1h-1zM12 12h1v1h-1zM13 8h1v1h-1zM13 13h1v1h-1zM14 7h1v1h-1zM14 14h1v1h-1z"/></svg></button><button type="button" class="lb-save" aria-label="${esc(t('imgSave'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M6 10h1v1h-1zM6 11h1v1h-1zM6 12h1v1h-1zM6 13h1v1h-1zM6 14h1v1h-1zM7 9h1v1h-1zM7 15h1v1h-1zM8 9h1v1h-1zM8 15h1v1h-1zM9 10h1v1h-1zM9 15h1v1h-1zM10 6h1v1h-1zM10 7h1v1h-1zM10 8h1v1h-1zM10 9h1v1h-1zM10 10h1v1h-1zM10 11h1v1h-1zM10 12h1v1h-1zM10 15h1v1h-1zM11 6h1v1h-1zM11 7h1v1h-1zM11 8h1v1h-1zM11 9h1v1h-1zM11 10h1v1h-1zM11 11h1v1h-1zM11 12h1v1h-1zM11 15h1v1h-1zM12 10h1v1h-1zM12 15h1v1h-1zM13 9h1v1h-1zM13 15h1v1h-1zM14 9h1v1h-1zM14 15h1v1h-1zM15 10h1v1h-1zM15 11h1v1h-1zM15 12h1v1h-1zM15 13h1v1h-1zM15 14h1v1h-1z"/></svg></button><img alt="">`;
+    lb.addEventListener('click', (ev) => {
+      if (ev.target.closest('.lb-save')) { imgSave(lb.querySelector('img').src); return; }
+      if (ev.target.tagName !== 'IMG' || ev.target.classList.contains('zoom')) lb.hidden = true;
+      else ev.target.classList.add('zoom');
+    });
+    document.body.append(lb);
+  }
+  const big = lb.querySelector('img'); big.classList.remove('zoom'); big.src = im.src; lb.hidden = false;
+});
+// Save the shown image. Phones: the share sheet with the file (iPhone: "Save Image" puts it in Photos); elsewhere, or if
+// sharing is refused, an ordinary download.
+async function imgSave(src) {
+  let blob;
+  try { blob = await (await fetch(src)).blob(); } catch { return; }
+  const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+  const name = 'meowffice-' + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '.' + ext;
+  const file = new File([blob], name, { type: blob.type });
+  if (IS_TOUCH && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const u = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = u; a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 10000);
+}
+window.addEventListener('keydown', (e) => {
+  const lb = $('#lightbox');
+  if (e.key !== 'Escape' || !lb || lb.hidden) return;
+  e.preventDefault(); e.stopPropagation(); lb.hidden = true;
+}, true);
+function chatSubmit() {
+  if (chat?.mode === 'talk' && att.length) { attSend(chat); return; }   // images first go up as files
+  const ta = $('#chat-text'), text = ta.value, c = chat;
+  ta.value = ''; ta.style.height = '';
+  if (!c) return;
+  if (!text) { chatSend({ type: 'input', data: '\r' }); return; }          // empty box: just Enter
+  if (c.mode !== 'talk') { sendText(text); return; }
+  if (/^\/\S/.test(text)) { sendText(text); chatMode('term'); return; }   // a /command's screen never reaches the transcript → show the terminal
+  // Text goes in through a tmux buffer (never truncated), Enter separately. Held while another screen owns the input.
+  const hold = c.blocked || !!c.box || c.queue.some((q) => q.hold);
+  c.queue.push({ text, at: Date.now(), hold });
+  if (!hold) sendText(text);
+  c.sig = ''; logPinned = true; loadChat(); $('#chat-log').scrollTop = 1e9;
+}
+// ── Pasted images / 붙여넣은 그림 / 貼り付けた画像
+// EN: Paste (Cmd/Ctrl+V, or long-press → Paste on a phone), drop, or pick an image in the bubble view → it waits as a chip
+//     above the box (✕ removes it, up to 4). On Send each goes to POST /api/upload, which saves it and returns its path;
+//     then "<text> <path> <path>" is pasted into tmux like any message (Claude Code attaches an image path pasted into
+//     its prompt). The system clipboard is only read by the browser's own paste event — never written, no Ctrl+V sent.
+//     If an upload fails, the text and chips stay and a short error shows.
+// KO: 대화 보기에서 그림을 붙여넣기(Cmd/Ctrl+V, 폰은 길게 눌러 붙여넣기)·끌어놓기·고르기 하면 입력칸 위에 칩으로 기다린다
+//     (✕ 로 빼기, 4장까지). 보내면 하나씩 POST /api/upload 로 올려 저장된 경로를 받고, "<글> <경로> <경로>" 를 여느 메시지처럼
+//     tmux 에 붙여 넣는다(Claude Code 는 붙여 넣은 그림 경로를 첨부한다). 시스템 클립보드는 브라우저의 붙여넣기 이벤트로만
+//     읽고 절대 쓰지 않으며 Ctrl+V 도 보내지 않는다. 올리기에 실패하면 글과 칩은 그대로 두고 짧은 오류를 보인다.
+// JA: 会話表示で画像を貼り付け（Cmd/Ctrl+V、スマホは長押し→ペースト）・ドロップ・選択すると、入力欄の上にチップで待つ
+//     （✕ で外す、4 枚まで）。送信すると 1 枚ずつ POST /api/upload に上げて保存先のパスを受け取り、"<文> <パス> <パス>" を
+//     普通のメッセージと同じく tmux に貼り付ける（Claude Code は貼られた画像パスを添付する）。システムのクリップボードは
+//     ブラウザの貼り付けイベントで読むだけで、書き込まず Ctrl+V も送らない。アップロードに失敗したら文とチップは残し、短いエラーを出す。
+const ATT_MAX = 4, ATT_BYTES = 10 * 1024 * 1024, ATT_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+let att = [];   // [{file, url}] waiting chips
+function attDraw(note) {
+  const row = $('#chat-att'), err = row.dataset.err || '';
+  row.hidden = !att.length && !err && !note;
+  row.classList.toggle('err-only', !att.length);
+  row.innerHTML = att.map((a, i) => `<span class="att"><img src="${esc(a.url)}" alt=""><button type="button" data-att="${i}" aria-label="${esc(t('attDel'))}" title="${esc(t('attDel'))}">✕</button></span>`).join('') +
+    (note ? `<span class="att-up">${esc(note)}</span>` : err ? `<span class="att-err" role="alert">${esc(err)}</span>` : '');
+}
+function attErr(msg) {
+  $('#chat-att').dataset.err = msg || ''; attDraw();
+  clearTimeout(attErr.t); if (msg) attErr.t = setTimeout(() => attErr(''), 6000);
+}
+function attAdd(files) {
+  if (!chat || chat.mode !== 'talk' || attSend.busy) return;
+  let err = '';
+  for (const f of files) {
+    if (!ATT_TYPES.includes(f.type)) { err = t('attType'); continue; }
+    if (f.size > ATT_BYTES) { err = t('attBig'); continue; }
+    if (att.length >= ATT_MAX) { err = t('attMax', { n: ATT_MAX }); break; }
+    att.push({ file: f, url: URL.createObjectURL(f) });
+  }
+  attErr(err);
+}
+function attClear() { for (const a of att) URL.revokeObjectURL(a.url); att = []; attErr(''); }
+const fileB64 = (f) => new Promise((ok, no) => {
+  const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('read')); r.readAsDataURL(f);
+});
+async function attSend(c) {
+  if (attSend.busy) return;
+  attSend.busy = true;
+  const ta = $('#chat-text'), text = ta.value, items = att.slice(), row = $('#chat-att');
+  row.dataset.err = ''; row.classList.add('busy'); attDraw(t('attUp'));
+  const paths = [];
+  try {
+    for (const a of items) {
+      const r = await api('api/upload', { name: a.file.name || 'image', type: a.file.type, data: await fileB64(a.file) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.path) throw new Error(j.code || 'fail');
+      paths.push(j.path);
+    }
+  } catch (e) {
+    attSend.busy = false; row.classList.remove('busy');
+    if (chat === c) attErr(t(e.message === 'big' ? 'attBig' : e.message === 'type' ? 'attType' : 'attFail'));   // draft stays
+    return;
+  }
+  attSend.busy = false; row.classList.remove('busy');
+  if (chat !== c) return;
+  // Keep whatever was typed while uploading; only the part we send leaves the box.
+  ta.value = ta.value.startsWith(text) ? ta.value.slice(text.length) : ta.value; ta.style.height = '';
+  att = []; attErr('');
+  const msg = [text.replace(/\s+$/, ''), ...paths.map((p) => p.replace(/ /g, '\\ '))].filter(Boolean).join(' ');
+  const hold = c.blocked || !!c.box || c.queue.some((q) => q.hold);
+  c.queue.push({ text: msg, show: text.trim(), imgs: items.map((a) => a.url), at: Date.now(), hold });
+  if (!hold) sendText(msg);
+  c.sig = ''; logPinned = true; loadChat(); $('#chat-log').scrollTop = 1e9;
+}
+$('#chat-text').addEventListener('paste', (e) => {
+  const dt = e.clipboardData;
+  if (!dt || !chat || chat.mode !== 'talk') return;
+  let files = [...(dt.items || [])].filter((it) => it.kind === 'file').map((it) => it.getAsFile()).filter(Boolean);
+  if (!files.length) files = [...(dt.files || [])];
+  if (!files.length) return;                                                   // plain text: the browser pastes it as usual
+  if (dt.types.includes('text/html') && dt.getData('text/plain').trim()) return;   // spreadsheet / document cells carry a picture too: keep the text
+  e.preventDefault();
+  attAdd(files);
+});
+$('#chat-att').addEventListener('mousedown', (e) => e.preventDefault());       // keep the box focused (phone keyboard stays up)
+$('#chat-att').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-att]'); if (!b || attSend.busy) return;
+  const [a] = att.splice(+b.dataset.att, 1); if (a) URL.revokeObjectURL(a.url);
+  attDraw();
+});
+$('#chat-pic').addEventListener('mousedown', (e) => e.preventDefault());
+$('#chat-pic').addEventListener('click', () => $('#chat-file').click());
+$('#chat-file').addEventListener('change', (e) => { attAdd([...e.target.files]); e.target.value = ''; });
+for (const ev of ['focus', 'blur']) $('#chat-text').addEventListener(ev, () => setPh(ev === 'focus' ? 'phImg' : 'ph'));
+// Desktop bonus: drop image files on the chat window.
+{
+  const box = $('#chat'), files = (e) => [...(e.dataTransfer?.types || [])].includes('Files') && chat?.mode === 'talk';
+  box.addEventListener('dragover', (e) => { if (!files(e)) return; e.preventDefault(); box.classList.add('drop'); });
+  box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove('drop'); });
+  box.addEventListener('drop', (e) => { box.classList.remove('drop'); if (!files(e)) return; e.preventDefault(); attAdd([...e.dataTransfer.files]); });
+}
+$('#chat-form').addEventListener('submit', (e) => { e.preventDefault(); chatSubmit(); });
+// With an empty box, special keys go straight to the terminal (arrows to pick, Esc to interrupt…).
+const RAW = { ArrowUp: '\x1b[A', ArrowDown: '\x1b[B', ArrowLeft: '\x1b[D', ArrowRight: '\x1b[C', Escape: '\x1b', Backspace: '\x7f' };
+$('#chat-text').addEventListener('keydown', (e) => {
+  if (e.isComposing || e.keyCode === 229) return;          // never interfere while an IME is composing
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); chatSubmit(); return; }
+  if (e.target.value !== '') return;
+  if (e.key === 'Backspace' && att.length && !attSend.busy) { e.preventDefault(); URL.revokeObjectURL(att.pop().url); attDraw(); return; }   // empty box: ⌫ drops the last chip
+  let seq = RAW[e.key];
+  if (e.key === 'Tab') seq = e.shiftKey ? '\x1b[Z' : '\t';
+  if (e.ctrlKey && e.key.length === 1 && /[a-z]/i.test(e.key)) seq = String.fromCharCode(e.key.toLowerCase().charCodeAt(0) - 96);
+  if (seq) { e.preventDefault(); chatSend({ type: 'input', data: seq }); }
+});
+$('#chat-text').addEventListener('input', (e) => { e.target.style.height = ''; e.target.style.height = Math.min(120, e.target.scrollHeight) + 'px'; });
+
+// EN: Desktop chat window: resizable (corner handle) and movable (drag the header); size and position are remembered
+//     per device. Phones keep the fixed full-width popup sized to the on-screen keyboard (chatViewport), untouched.
+// KO: 데스크톱 대화창은 크기 조절(모서리)·이동(머리띠 끌기)이 되고 기기마다 기억한다. 폰은 키보드에 맞춰 크기가 정해지는
+//     고정 팝업 그대로(chatViewport) — 건드리지 않는다.
+// JA: デスクトップのチャット窓はサイズ変更（角）と移動（ヘッダーをドラッグ）ができ、端末ごとに記憶する。スマホは
+//     キーボードに合わせた固定ポップアップのまま（chatViewport）で、触らない。
+const deskChat = () => matchMedia('(min-width: 768px) and (pointer: fine)').matches;
+function chatWinPlace() {
+  const box = document.getElementById('chat');
+  if (!deskChat() || CHAT_ONLY) { box.classList.remove('deskwin'); box.style.left = box.style.top = box.style.width = box.style.height = ''; return; }
+  let r = null;
+  try { r = JSON.parse(localStorage.getItem('chat.win') || 'null'); } catch { /* blocked storage */ }
+  const W = innerWidth, H = innerHeight;
+  const w = Math.min(Math.max(420, r?.w || Math.min(980, W * 0.96)), W - 8), h = Math.min(Math.max(340, r?.h || Math.min(H * 0.84, 780)), H - 8);
+  const x = Math.min(Math.max(4, r?.x ?? (W - w) / 2), W - w - 4), y = Math.min(Math.max(4, r?.y ?? (H - h) / 2), H - h - 4);
+  box.classList.add('deskwin');
+  Object.assign(box.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+}
+function chatWinSave() {
+  const box = document.getElementById('chat');
+  if (!box.classList.contains('deskwin') || box.hidden) return;
+  const b = box.getBoundingClientRect();
+  try { localStorage.setItem('chat.win', JSON.stringify({ x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height) })); } catch { /* blocked storage */ }
+}
+(() => {
+  const box = document.getElementById('chat'), head = box.querySelector('.chat-head');
+  new ResizeObserver(() => { clearTimeout(chatWinSave.t); chatWinSave.t = setTimeout(chatWinSave, 300); }).observe(box);
+  head.addEventListener('mousedown', (e) => {
+    if (!box.classList.contains('deskwin') || e.button !== 0 || e.target.closest('button, a, input, textarea')) return;
+    e.preventDefault();
+    const b = box.getBoundingClientRect(), dx = e.clientX - b.left, dy = e.clientY - b.top;
+    const move = (ev) => {
+      box.style.left = Math.min(Math.max(-b.width + 80, ev.clientX - dx), innerWidth - 80) + 'px';
+      box.style.top = Math.min(Math.max(0, ev.clientY - dy), innerHeight - 40) + 'px';
+    };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); chatWinSave(); };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
+  });
+})();

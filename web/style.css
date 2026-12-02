@@ -1,0 +1,1006 @@
+/* Meowffice styles.
+ *
+ * EN: Page styles. The outer UI (header, status bar, info sheet) follows the light/dark theme tokens below;
+ *     the rooms and popups use fixed "pixel art" colours so they match the sprites. Start with the tokens,
+ *     then the font block (why the sizes are 12px / 15px), then rooms, cells, chat popup.
+ * KO: 화면 스타일. 바깥 UI(머리띠·상태 바·정보 창)는 아래 밝게/어둡게 토큰을 따르고, 방과 팝업은 그림과 맞추려고
+ *     고정 색을 쓴다. 토큰 → 글꼴 블록(왜 12px·15px 만 쓰는지) → 방·칸·대화 팝업 순서로 읽으면 된다.
+ * JA: 画面のスタイル。外側の UI（ヘッダー・ステータスバー・情報シート）は下のライト/ダークのトークンに従い、
+ *     部屋とポップアップはドット絵に合わせた固定色を使う。トークン → フォント（なぜ 12px・15px だけか）→ 部屋・セル・会話ポップアップの順に読む。
+ */
+
+/* ── Theme tokens
+ * EN: Three states: no attribute = follow the OS; data-theme="light" / "dark" = the user's choice (header ◐).
+ *     Always use tokens; a colour defined only inside the media query would miss the forced-dark case.
+ * KO: 세 상태: 속성 없음 = 기기 설정, data-theme="light"/"dark" = 사용자가 고정(머리띠 ◐). 색은 늘 토큰으로 쓴다.
+ * JA: 3 つの状態: 属性なし = OS に従う、data-theme="light"/"dark" = ユーザーが固定（ヘッダーの ◐）。色は必ずトークンで。 */
+:root {
+  --bg-color: #f5f5f7; --card-bg: #ffffff; --surface-2: #ebebf0;
+  --text-main: #1d1d1f; --text-sub: #6e6e73; --text-muted: #8e8e93; --border-color: #e5e5ea;
+  --primary: #0071e3; --primary-contrast: #ffffff; --success: #34c759; --danger: #d1332b; --danger-soft: #fdecea;
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg-color: #000000; --card-bg: #1c1c1e; --surface-2: #2c2c2e;
+    --text-main: #f5f5f7; --text-sub: #98989d; --text-muted: #6e6e73; --border-color: #38383a;
+    --primary: #0a84ff; --success: #30d158; --danger: #ff453a; --danger-soft: #3a1d1b;
+    --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.4);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg-color: #000000; --card-bg: #1c1c1e; --surface-2: #2c2c2e;
+  --text-main: #f5f5f7; --text-sub: #98989d; --text-muted: #6e6e73; --border-color: #38383a;
+  --primary: #0a84ff; --success: #30d158; --danger: #ff453a; --danger-soft: #3a1d1b;
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.4);
+  color-scheme: dark;
+}
+
+/* ── Fonts
+ * EN: Galmuri pixel fonts (OFL-1.1, fonts/LICENSE.txt). They are crisp only at their design sizes:
+ *     Galmuri11 / GalmuriMono11 at 12px, Galmuri14 at 15px. So all text uses --s12 / --s15 and the three
+ *     settings modes swap fonts and sizes together. The Bold file has no kana/kanji, so for those ranges
+ *     the bold face points at the regular file; JP system fonts are the last fallback.
+ * KO: 갈무리 도트 글꼴은 설계 크기에서만 또렷하다(Galmuri11 = 12px, Galmuri14 = 15px). 그래서 글자는 --s12·--s15 만 쓰고,
+ *     설정의 세 모드는 글꼴과 크기를 함께 바꾼다. 굵은 판에는 가나·한자가 없어 그 범위는 보통 판을 쓴다.
+ * JA: Galmuri はデザインサイズでだけくっきり表示される（Galmuri11 = 12px、Galmuri14 = 15px）。文字は --s12 / --s15 だけを使い、
+ *     設定の 3 モードはフォントとサイズを一緒に切り替える。Bold にはかな・漢字がないので、その範囲は Regular を使う。 */
+@font-face { font-family: "Galmuri11"; src: url("fonts/Galmuri11.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Galmuri11"; src: url("fonts/Galmuri11-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Galmuri11"; src: url("fonts/Galmuri11.woff2") format("woff2"); font-weight: 700; font-display: swap;
+  unicode-range: U+3000-30FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF; }
+@font-face { font-family: "Galmuri14"; src: url("fonts/Galmuri14.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "GalmuriMono11"; src: url("fonts/GalmuriMono11.woff2") format("woff2"); font-display: swap; }
+:root {
+  --cjk: "Apple SD Gothic Neo", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans KR", sans-serif;
+  --sys: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, var(--cjk);
+  --f11: "Galmuri11", var(--sys);
+  --f14: "Galmuri14", "Galmuri11", var(--sys);
+  --fmono: "GalmuriMono11", ui-monospace, Menlo, monospace;
+  --s12: 12px; --s15: 15px; --s12m: 12px;
+  --px: 3; --bad: var(--danger); --bar-h: 56px;
+}
+/* Pixel, large: small text also uses Galmuri14 at 15px */
+:root.font-pixel-l { --f11: "Galmuri14", "Galmuri11", var(--sys); --s12: 15px; }
+/* Smooth: system fonts, normal anti-aliasing */
+:root.font-smooth { --f11: var(--sys); --f14: var(--sys); --fmono: ui-monospace, "SF Mono", Menlo, monospace; --s12: 13px; --s15: 15px; --s12m: 12px; }
+:root.font-smooth body { -webkit-font-smoothing: auto; -moz-osx-font-smoothing: auto; text-rendering: auto; }
+@media (max-width: 767px) { :root { --px: 2; } }
+
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* iOS: no automatic text enlarging after rotating to landscape */
+body {
+  background: var(--bg-color); color: var(--text-main);
+  font-family: var(--f11); font-size: var(--s12);
+  /* pixel fonts must not be anti-aliased, or the dots blur */
+  -webkit-font-smoothing: none; -moz-osx-font-smoothing: unset; font-smooth: never; text-rendering: optimizeSpeed;
+  padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom) + 8px);
+  overflow-x: hidden;
+}
+canvas { image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
+
+/* ── Header */
+.top {
+  position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 10px 16px; background: var(--card-bg); border-bottom: 1px solid var(--border-color);
+  /* home-screen app draws under the status bar / Dynamic Island: keep the menu below it (and clear of the notch sideways) */
+  padding-top: calc(10px + env(safe-area-inset-top));
+  padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right));
+}
+.top h1 { font-size: 24px; margin: 0; letter-spacing: .5px; white-space: nowrap; }
+.counts { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
+.count { font-size: var(--s12); padding: 3px 9px; border-radius: 999px; background: var(--surface-2); color: var(--text-sub); white-space: nowrap; }
+.count.hot { background: var(--danger); color: var(--primary-contrast); font-weight: 700; animation: pulse 1s steps(2) infinite; }
+.clock { font-variant-numeric: tabular-nums; color: var(--text-sub); font-size: var(--s12); }
+
+/* ── While you were away: list inside the notice-board popup */
+.away-list { list-style: none; margin: 8px; padding: 0 6px; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.away-list li { display: flex; gap: 8px; padding: 8px 0; border-bottom: 2px dotted #3a3550; line-height: 1.5; }
+.away-list time { color: #a9a4c0; font-variant-numeric: tabular-nums; flex: none; width: 40px; }
+.away-list .k { flex: none; width: 18px; text-align: center; }
+.away-list .t { word-break: break-word; overflow-wrap: anywhere; }
+.away-list li.none { color: #a9a4c0; border: 0; }
+.off-list .off-nm { flex: none; background: none; border: 0; padding: 0; color: #ffd84a; font: inherit; font-weight: 700; cursor: pointer; text-align: left; }
+.off-list .off-nm:hover, .off-list .off-nm:focus-visible { text-decoration: underline; }
+.off-list .t { color: #a9a4c0; }
+/* Lounge LED board ("off-duty list"): the title stays, the thanks + names scroll right to left */
+.offboard { position: absolute; left: calc(4px * var(--px)); right: calc(4px * var(--px)); top: calc(5px * var(--px)); height: calc(22px * var(--px));
+  display: flex; align-items: stretch; gap: 0; padding: 0; margin: 0; cursor: pointer; font: inherit; text-align: left;
+  background: #07080c; border: 2px solid #14151c; box-shadow: inset 0 0 0 2px #2a2c3a, 0 2px 0 #00000055; overflow: hidden; }
+.offboard .ob-t { flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px; background: #2a1418; color: #ffd84a;
+  font-family: var(--f11); font-weight: 700; letter-spacing: 1px; white-space: nowrap; border-right: 2px solid #14151c; }
+.offboard .ob-n { color: #07080c; background: #ffd84a; border-radius: 3px; padding: 0 4px; font-size: .9em; }
+.offboard .ob-win { position: relative; flex: 1; min-width: 0; overflow: hidden; display: flex; align-items: center;
+  background-image: radial-gradient(#ffffff0d 1px, transparent 1.3px); background-size: 4px 4px; }
+.offboard .ob-run { display: inline-block; white-space: pre; padding-left: 100%; color: #ffb02e; font-family: var(--f11); font-weight: 700;
+  text-shadow: 0 0 4px #ff8a1a99; animation: ob-scroll var(--dur, 20s) linear infinite; }
+@keyframes ob-scroll { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: reduce) { .offboard .ob-run { animation: none; padding-left: 8px; } }
+
+/* ── Office */
+.office {
+  display: grid; gap: 14px; padding: 14px 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 470px), 1fr));
+}
+.room { border-radius: 6px; overflow: hidden; border: 4px solid var(--wall-dark); background: var(--wall); display: flex; flex-direction: column; }
+.room.wide { grid-column: 1 / -1; }
+.room .wall {
+  height: calc(28px * var(--px)); background-image: var(--wall-img); background-repeat: repeat-x;
+  background-size: calc(64px * var(--px)) calc(28px * var(--px)); image-rendering: pixelated; position: relative;
+}
+/* Rooms with wall-mounted things get a taller wall (--wall-h) */
+.room .wall { height: calc(var(--wall-h, 28px) * var(--px)); background-size: calc(64px * var(--px)) calc(var(--wall-h, 28px) * var(--px)); }
+/* Wall monitors (CPU · GPU · RAM); tap for the process popup */
+.gauges { position: absolute; left: calc(2px * var(--px)); right: calc(2px * var(--px)); top: calc(3px * var(--px)); display: flex; gap: calc(1px * var(--px)); align-items: flex-start; overflow: hidden; }
+.gauges canvas.win { width: calc(18px * var(--px)); height: calc(24px * var(--px)); flex: none; margin: 0 auto; }
+.gauges canvas.win[hidden] { display: none; }
+.gauge.note { margin-left: auto; flex: none; }
+.gauge.note canvas { width: calc(26px * var(--px)); height: calc(24px * var(--px)); }
+.gauge { flex: none; }
+/* Floor props (plants, cat tower), standing at the end of a row */
+.floor canvas.deco { align-self: flex-end; pointer-events: none; flex: none; margin: 0 calc(2px * var(--px)); }
+.floor canvas.plant { width: calc(16px * var(--px)); height: calc(26px * var(--px)); }
+.floor canvas.tower { width: calc(28px * var(--px)); height: calc(44px * var(--px)); }
+.gauge { border: 0; padding: 0; background: none; cursor: pointer; border-radius: 4px; }
+.gauge canvas { width: calc(40px * var(--px)); height: calc(32px * var(--px)); }
+.gauge:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+@media (hover: hover) { .gauge:hover { filter: brightness(1.2); } }
+/* Number board: small black screens on the wall, same style as the monitors */
+.boards { position: absolute; left: calc(4px * var(--px)); right: calc(4px * var(--px)); top: calc(3px * var(--px)); height: calc(27px * var(--px));
+  display: flex; gap: calc(3px * var(--px)); }
+.board { flex: 0 0 calc(36px * var(--px)); min-width: 0; background: #0d1220; border: 2px solid #14151c; box-shadow: inset 0 0 0 2px #2a2c3a;
+  padding: 5px 6px; color: #f4efe6; display: flex; flex-direction: column; overflow: hidden; }
+.board.hot { flex: 1 1 0; }
+.board .bt { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; line-height: 1.1; }
+.board .bt b { color: var(--c); font-weight: 700; letter-spacing: 1px; }
+.board .bv { font-weight: 700; white-space: nowrap; }
+.board .bs { color: #8f8aa8; white-space: nowrap; overflow: hidden; text-overflow: clip; line-height: 1.3; }
+.board canvas { width: 100%; flex: 1; min-height: 0; margin-top: 2px; }
+.board .hl { display: block; margin: 2px 0 0; padding: 0; flex: 1; min-height: 0; overflow: hidden; }
+.board .hl .hi { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.35; }
+.board .hl .hi i { font-style: normal; color: var(--c); margin-right: 5px; }
+.board.hot .bv { color: #8f8aa8; font-weight: 400; }
+@media (max-width: 767px) { .board .bs { display: none; } .board { flex-basis: calc(47px * var(--px)); padding: 4px 5px; } .board .bt b { letter-spacing: 0; } .boards { height: calc(28px * var(--px)); } .board .hl { margin-top: 0; } .board .hl .hi { display: block; line-height: 1.25; } }
+/* Process / settings popups: same frame as the chat popup (ears, header) */
+.sysbox { width: min(560px, 96vw); height: min(80dvh, 720px); }
+.sys-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.sys-tabs button { border: 2px solid #2a1a12; border-bottom-width: 4px; background: #14151c; color: var(--c); border-radius: 8px; padding: 4px 8px; font-size: var(--s12); font-weight: 700; cursor: pointer; opacity: .6; }
+.sys-tabs button.on { opacity: 1; border-bottom-width: 2px; transform: translateY(2px); }
+#sys-title { margin: 12px 14px 4px; font-size: var(--s12); font-weight: 700; letter-spacing: 1px; color: #a9a4c0; }
+.sys-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0 8px; padding: 0 6px; overscroll-behavior: contain; }
+.prow { padding: 10px 0; border-bottom: 2px dotted #3a3550; }
+.prow .p1 { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.prow .pn { font-size: var(--s15); font-family: var(--f14); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prow .pn i { font-style: normal; color: #f2a65a; }
+.prow .pv { font-size: var(--s15); font-family: var(--f14); flex: none; font-variant-numeric: tabular-nums; }
+.prow .pv em { font-style: normal; color: #a9a4c0; }
+.prow .p2 { font-size: var(--s12); color: #a9a4c0; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prow .p3 { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
+.pbar { flex: 1; height: 6px; background: #2a2738; }
+.pbar b { display: block; height: 100%; }
+.prow .pw { font-size: var(--s12); color: #a9a4c0; flex: none; font-variant-numeric: tabular-nums; }
+.pempty { color: #a9a4c0; padding: 16px 0; margin: 0; }
+.sys-note { margin: 8px 14px calc(12px + env(safe-area-inset-bottom)); font-size: var(--s12); line-height: 1.6; color: #8f8aa8; }
+.sys-note[hidden] { display: none; }
+.room .plate {
+  position: absolute; right: 8px; bottom: 6px; font-size: var(--s12); font-weight: 700; padding: 2px 8px; border-radius: 4px;
+  background: #1d1b26e0; color: #f4efe6; letter-spacing: 1px;
+}
+.room .plate .n { opacity: .7; font-weight: 400; margin-left: 4px; }
+.room .floor {
+  flex: 1; padding: 10px 8px 12px; background-image: var(--floor-img);
+  background-size: calc(16px * var(--px)) calc(16px * var(--px)); image-rendering: pixelated;
+  display: flex; flex-wrap: wrap; gap: 6px 4px; justify-content: center; align-content: flex-start; min-height: 120px;
+}
+.room .empty { align-self: center; color: #ffffffb0; font-size: var(--s12); background: #00000040; padding: 4px 10px; border-radius: 6px; }
+
+/* Desk, sofa and bot cells */
+.cell {
+  position: relative; border: 0; background: none; padding: 0; cursor: pointer; color: #fff; font: inherit;
+  display: flex; flex-direction: column; align-items: center; border-radius: 6px;
+}
+.cell:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.cell canvas.desk { width: calc(48px * var(--px)); height: calc(44px * var(--px)); }
+.cell canvas.chair { position: absolute; top: 0; left: 50%; margin-left: calc(-24px * var(--px)); width: calc(48px * var(--px)); height: calc(44px * var(--px)); pointer-events: none; }
+.cell > canvas { position: relative; }
+.cell > .bub { position: absolute; inset: 0; pointer-events: none; }
+.cell canvas.sofa { width: calc(48px * var(--px)); height: calc(36px * var(--px)); }
+.cell canvas.cab { width: calc(24px * var(--px)); height: calc(36px * var(--px)); }
+/* Roaming agents (office.js roamTick): a layer over the floor; only the sprites take clicks. Depth: the floor is its own
+   stacking context and desks, bots, props and roamers are ordered by the line their feet stand on (office.js roamDepth). */
+.room .floor { position: relative; isolation: isolate; }
+.room .roam { position: absolute; inset: 0; pointer-events: none; }
+.floor canvas.deco { position: relative; }
+.room .roam canvas.roamer { position: absolute; left: 0; top: 0; width: calc(28px * var(--px)); height: calc(30px * var(--px));
+  pointer-events: auto; cursor: pointer; will-change: transform; image-rendering: pixelated; }   /* no transition: steps like sprite frames */
+.room .floor .label { position: relative; z-index: 3; }
+.room .floor .cell .bubble { z-index: 3; }
+.cell.perm { animation: glow 1s steps(2) infinite; }
+.label {
+  margin-top: 2px; max-width: calc(48px * var(--px)); text-align: center; line-height: 1.2;
+  background: #15131fd0; border-radius: 4px; padding: 2px 6px;
+}
+.label .nm { font-size: var(--s12); font-weight: 700; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.label .st { font-size: var(--s12); opacity: .85; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cab-cell .label { max-width: calc(30px * var(--px)); }
+.cab-cell .label .nm { font-size: var(--s12); }
+
+/* Bubbles over the cats */
+.bubble {
+  position: absolute; top: -4px; left: 26%; transform: translateX(-50%); z-index: 2;
+  background: #fff; color: #1a1a1a; border: 2px solid #1a1a1a; border-radius: 4px; font-weight: 800;
+  font-size: var(--s12); line-height: 1; padding: 3px 6px; min-width: 22px; text-align: center; white-space: nowrap;
+}
+.bubble::after { content: ""; position: absolute; left: 50%; bottom: -6px; margin-left: -4px; border: 4px solid transparent; border-top-color: #1a1a1a; }
+.bubble.perm { background: #ffcf3f; color: #8a1200; font-size: 16px; font-family: var(--f14); animation: bob .6s steps(2) infinite; }
+.bubble.err { background: #ff6b5a; color: #fff; }
+.bubble.idle { color: #888; font-size: var(--s12); }
+.bubble.zz { background: none; border: 0; color: #e7e0ff; font-size: var(--s15); font-family: var(--f14); left: 62%; top: 0; animation: float 2.4s steps(4) infinite; }
+.bubble.zz::after { display: none; }
+.dots i { display: inline-block; width: 4px; height: 4px; background: #1a1a1a; margin: 0 1px; animation: dot 1.2s steps(2) infinite; }
+.dots i:nth-child(2) { animation-delay: .2s; } .dots i:nth-child(3) { animation-delay: .4s; }
+
+@keyframes pulse { 50% { opacity: .55; } }
+@keyframes glow { 50% { box-shadow: 0 0 0 3px #ffcf3f, 0 0 16px 4px #ff5a3a; } }
+@keyframes bob { 50% { transform: translate(-50%, -3px); } }
+@keyframes dot { 50% { opacity: .2; } }
+@keyframes float { 0% { transform: translate(-50%, 0); opacity: 1; } 100% { transform: translate(-30%, -10px); opacity: .2; } }
+
+/* ── Status bar at the bottom */
+.bar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; gap: 6px; overflow-x: auto;
+  padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: var(--card-bg); border-top: 1px solid var(--border-color);
+  scrollbar-width: thin;
+}
+.chip {
+  flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; border-radius: 999px;
+  border: 1px solid var(--border-color); background: var(--surface-2); color: var(--text-main); cursor: pointer; font: inherit; font-size: var(--s12);
+}
+.chip canvas { width: 24px; height: 17px; }
+.chip .s { color: var(--text-sub); font-size: var(--s12); }
+.chip .dot { width: 8px; height: 8px; border-radius: 2px; background: var(--text-muted); }
+.chip.working .dot { background: var(--success); }
+.chip.permission { border-color: var(--danger); background: var(--danger-soft); font-weight: 700; }
+.chip.permission .dot, .chip.error .dot { background: var(--danger); }
+.chip.sleep { opacity: .6; }
+
+/* ── Info sheet */
+.sheet-back { position: fixed; inset: 0; background: #0008; z-index: 30; }
+.sheet {
+  position: fixed; z-index: 45; left: 50%; bottom: 0; transform: translateX(-50%); width: min(640px, 100%);   /* above the chat popup (40) */
+  max-height: 82vh; overflow-y: auto; background: var(--card-bg); color: var(--text-main);
+  border-radius: 16px 16px 0 0; box-shadow: var(--shadow-card); padding: 16px 16px calc(20px + env(safe-area-inset-bottom));
+}
+.sh-head { display: flex; gap: 12px; align-items: center; }
+.sh-head canvas { width: 64px; height: 44px; flex: none; }
+.sh-head h2 { margin: 0; font-size: 24px; }
+.sh-head .sub { color: var(--text-sub); font-size: var(--s12); margin-top: 2px; }
+.sh-acts { margin-left: auto; align-self: flex-start; display: flex; gap: 8px; align-items: center; flex: none; }
+/* The session's app icon (pixel logo). A link opens that conversation in the Claude app. */
+.app-open { display: block; width: 36px; height: 36px; flex: none; }
+.app-open .app-ico { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+a.app-open:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.app-open.off { opacity: .45; }
+.app-get { align-items: center; color: var(--text-sub); font-size: var(--s12); }
+.pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: var(--s12); font-weight: 700; background: var(--surface-2); color: var(--text-sub); }
+.pill.working { background: var(--success); color: var(--primary-contrast); }
+.pill.permission, .pill.error { background: var(--danger); color: var(--primary-contrast); }
+.sheet h3 { font-size: var(--s12); color: var(--text-sub); margin: 16px 0 6px; font-weight: 600; }
+.why { font-size: var(--s12); color: var(--text-muted); margin-top: 6px; }
+.acts { list-style: none; margin: 0; padding: 0; font-size: var(--s12); }
+.acts li { display: flex; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border-color); }
+.acts .k { flex: none; width: 18px; text-align: center; }
+.acts .tm { flex: none; color: var(--text-muted); font-variant-numeric: tabular-nums; width: 40px; }
+.acts .tx { word-break: break-word; }
+.quote { background: var(--surface-2); border-radius: 8px; padding: 8px 10px; font-size: var(--s12); white-space: pre-wrap; word-break: break-word; }
+.links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.links a { text-decoration: none; padding: 8px 12px; border-radius: 10px; background: var(--primary); color: var(--primary-contrast); font-size: var(--s15); font-family: var(--f14); font-weight: 600; }
+.links a.ghost { background: var(--surface-2); color: var(--text-main); border: 1px solid var(--border-color); }
+details summary { cursor: pointer; font-size: var(--s12); color: var(--text-sub); margin-top: 14px; }
+pre.pane { font-size: var(--s12); line-height: 1.35; background: #0e0f14; color: #d6dae3; padding: 8px; border-radius: 8px; overflow-x: auto; white-space: pre; }
+
+@media (max-width: 767px) {
+  .top h1 { font-size: 16px; font-family: var(--f14); }
+  .office { padding: 10px 8px; gap: 10px; }
+}
+/* ── Chat popup (cat-themed terminal). Fixed colours, like the sprites */
+.chat {
+  --fur: #f2a65a; --ink: #1d1b26; --cream: #f4efe6;
+  position: fixed; z-index: 40; left: 50%; top: 50%; transform: translate(-50%, -48%);
+  width: min(980px, 96vw); height: min(84dvh, 780px); display: flex; flex-direction: column;
+  background: var(--ink); color: var(--cream); border: 4px solid var(--fur); border-radius: 18px;
+  box-shadow: 0 0 0 4px var(--ink), 0 18px 60px #000a;
+}
+.chat[hidden] { display: none; }
+/* two ears */
+.chat::before, .chat::after {
+  content: ""; position: absolute; top: -26px; width: 44px; height: 30px; background: var(--fur);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%); z-index: -1;
+}
+.chat::before { left: 26px; } .chat::after { right: 26px; }
+/* Office animals (html[data-species], office.js applyStatic): dogs get floppy ears hanging over the sides, the zoo round ears */
+html[data-species="dog"] .chat::before, html[data-species="dog"] .chat::after { top: -6px; width: 30px; height: 64px; clip-path: none; border-radius: 14px 14px 16px 16px; }
+html[data-species="dog"] .chat::before { left: -14px; transform: rotate(14deg); } html[data-species="dog"] .chat::after { right: -14px; transform: rotate(-14deg); }
+html[data-species="zoo"] .chat::before, html[data-species="zoo"] .chat::after { top: -20px; width: 38px; height: 38px; clip-path: none; border-radius: 50%; }
+/* dinosaurs: two back plates near the middle; sea creatures: a dorsal fin and a bubble */
+html[data-species="dino"] .chat::before, html[data-species="dino"] .chat::after { top: -24px; width: 30px; height: 28px; clip-path: polygon(50% 0, 100% 45%, 80% 100%, 20% 100%, 0 45%); }
+html[data-species="dino"] .chat::before { left: calc(50% - 40px); } html[data-species="dino"] .chat::after { right: calc(50% - 40px); }
+html[data-species="ocean"] .chat::before { top: -30px; left: 40px; width: 40px; height: 34px; clip-path: polygon(70% 0, 100% 100%, 0 100%); }
+html[data-species="ocean"] .chat::after { top: -22px; right: 34px; width: 16px; height: 16px; clip-path: none; border-radius: 50%; opacity: .8; }
+.chat-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--fur); color: #2a1a12; border-radius: 12px 12px 0 0; }
+.chat-head canvas { width: 48px; height: 33px; flex: none; }
+.chat-who { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+.chat-who b { font-size: var(--s15); font-family: var(--f14); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-who span { font-size: var(--s12); opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-conn { margin-left: auto; width: 10px; height: 10px; border-radius: 2px; background: #7a5a3a; flex: none; }
+.chat-conn.on { background: #3fae5a; } .chat-conn.off { background: #d8452f; }
+.chat-x { border: 2px solid #2a1a12; background: var(--cream); color: #2a1a12; border-radius: 8px; padding: 4px 10px; font: inherit; font-size: var(--s12); font-weight: 700; cursor: pointer; }
+.chat-screen { position: relative; flex: 1; min-height: 0; margin: 8px 8px 0; padding: 6px; background: #121019; border: 3px solid #3a3550; border-radius: 8px; }
+#chat-term { width: 100%; height: 100%; }
+#chat-term.loading { position: relative; }
+#chat-term.loading::after { content: attr(data-loading); position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-sub); font-size: var(--s12); background: #12121c; z-index: 4; pointer-events: none; }
+/* Transparent textarea over the terminal: tapping the terminal focuses it, so the keyboard opens. Under 16px iOS zooms the page */
+#chat-ime { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; border: 0; outline: none; resize: none; padding: 0;
+  background: transparent; color: transparent; caret-color: transparent; font-size: 16px; font-family: var(--f14); overflow: hidden; }
+#chat-ime[hidden] { display: none; }
+.chat-in[hidden] { display: none; }
+.chat-lost { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; background: #121019e0; font-size: var(--s15); font-family: var(--f14); }
+.chat-lost[hidden] { display: none; }
+.chat-head .chat-conn { margin-right: 2px; }
+.chat-head #chat-mode { margin-left: 0; }
+/* Bubble view lies over the terminal (the terminal stays underneath for size measurement) */
+.chat-log { position: absolute; inset: 0; overflow-y: auto; padding: 12px 10px; background: #121019; border-radius: 5px; display: flex; flex-direction: column; gap: 8px; overscroll-behavior: contain; }
+.chat-log[hidden] { display: none; }
+.chat-log > * { flex: none; }
+details.tg { margin-left: 40px; }
+details.tg summary { cursor: pointer; font: var(--s12m) var(--fmono); color: #a9a4c0; padding: 3px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details.tg .tl { margin: 3px 0 0 4px; }
+.msg { display: flex; gap: 8px; align-items: flex-end; max-width: 100%; }
+.msg.u { justify-content: flex-end; }
+.msg img.av { width: 32px; height: 22px; image-rendering: pixelated; flex: none; margin-bottom: 4px; }
+.bub2 { max-width: min(78%, 680px); padding: 9px 12px; border-radius: 16px; font-size: var(--s15); font-family: var(--f14); line-height: 1.5; word-break: break-word; overflow-wrap: anywhere; }
+.msg.a .bub2 { background: #2a2738; color: var(--cream); border-bottom-left-radius: 4px; }
+.msg.u .bub2 { background: var(--cream); color: #1d1b26; border-bottom-right-radius: 4px; }
+.msg.u.pending .bub2 { opacity: .55; }
+.bub2 pre { margin: 6px 0; padding: 8px; background: #0b0a10; color: #d6dae3; border-radius: 8px; overflow-x: auto; font-size: var(--s12); line-height: 1.4; white-space: pre; }
+.bub2 code { background: #0006; padding: 1px 5px; border-radius: 5px; font-size: var(--s12); }
+.msg.u .bub2 code { background: #0002; }
+.bub2 .tm { display: block; font-size: var(--s12); opacity: .5; margin-top: 3px; text-align: right; }
+.tl { margin-left: 40px; font: var(--s12m) var(--fmono); color: #a9a4c0; padding: 3px 9px; border-left: 3px solid #3a3550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl.ok { border-color: #3fae5a; } .tl.err { border-color: #d8452f; color: #ff9a8a; } .tl.run { border-color: var(--fur); color: var(--cream); }
+.note { align-self: center; max-width: 88%; padding: 6px 12px; border-radius: 10px; border: 1px dashed #4a4560; color: #a9a4c0; font-size: var(--s12); line-height: 1.45; max-height: 7.5em; overflow: hidden; word-break: break-word; }
+.note.err { border-color: #d8452f; color: #ff9a8a; }
+.note .tm { display: inline; margin-left: 8px; font-size: var(--s12); opacity: .6; }
+.msg.typing .bub2 { display: flex; gap: 8px; align-items: center; color: #a9a4c0; font-size: var(--s12); }
+.msg.typing .dots i { background: var(--fur); }
+.chat-empty { margin: auto; color: #a9a4c0; font-size: var(--s15); font-family: var(--f14); }
+.chat-prompt { margin: 8px 8px 0; padding: 10px; border-radius: 12px; background: #ffcf3f; color: #2a1a00; display: flex; flex-direction: column; gap: 8px; }
+.chat-prompt[hidden] { display: none; }
+.chat-prompt b { font-size: var(--s15); font-family: var(--f14); }
+.chat-prompt { max-height: 46%; overflow-y: auto; }
+.chat-prompt .pq { font-size: var(--s12); line-height: 1.5; white-space: pre-wrap; word-break: break-word; max-height: 9em; overflow-y: auto; }
+.chat-prompt .opts { flex-direction: column; flex-wrap: nowrap; }
+.chat-prompt button { display: flex; gap: 8px; align-items: baseline; width: 100%; line-height: 1.4; }
+.chat-prompt button .n { flex: none; min-width: 16px; font-weight: 700; }
+.chat-prompt button.cur { background: #2a1a00; color: #ffcf3f; }
+.chat-prompt button.esc { background: none; border-style: dashed; border-bottom-width: 2px; }
+.chat-prompt button:disabled { opacity: .5; }
+.chat-prompt .opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.chat-prompt button { border: 2px solid #2a1a00; border-bottom-width: 4px; background: #fff7dc; color: #2a1a00; border-radius: 10px; padding: 7px 10px; font: inherit; font-size: var(--s12); font-weight: 700; cursor: pointer; text-align: left; }
+.chat-keys { display: flex; gap: 6px; overflow-x: auto; padding: 8px; scrollbar-width: none; }
+.chat-keys button, .chat-lost button {
+  flex: none; min-width: 40px; padding: 7px 10px; border: 2px solid #3a3550; border-bottom-width: 4px; border-radius: 10px;
+  background: #2a2738; color: var(--cream); font: inherit; font-size: var(--s12); font-weight: 700; cursor: pointer;
+}
+.chat-keys button:active { border-bottom-width: 2px; transform: translateY(2px); }
+/* all keys the same size */
+.chat-keys button { flex: 0 0 46px; width: 46px; min-width: 0; height: 36px; padding: 0 2px; display: grid; place-items: center; }
+/* Terminal view on a phone: the keys are the bottom row, so lift them clear of the home-swipe strip (about 2 mm more). */
+@media (pointer: coarse) { .chat-keys:has(~ .chat-in[hidden]) { padding-bottom: calc(20px + env(safe-area-inset-bottom)); } }
+.chat-in { display: flex; gap: 8px; padding: 0 8px calc(10px + env(safe-area-inset-bottom)); align-items: flex-end; }
+.chat-in textarea {
+  flex: 1; resize: none; max-height: 120px; padding: 10px 12px; border-radius: 14px; border: 2px solid #3a3550;
+  background: var(--cream); color: #1d1b26; font: inherit; font-size: max(16px, var(--s15)); font-family: var(--f14); line-height: 1.3;
+}
+.chat-in textarea:focus { outline: 3px solid var(--fur); outline-offset: 1px; }
+.chat-in button { flex: none; width: 46px; height: 46px; border-radius: 50%; border: 0; background: var(--fur); color: #2a1a12; cursor: pointer; display: grid; place-items: center; }
+.chat-in button:active { transform: scale(.94); }
+/* Image chips: a fixed-height row that exists only while there are images (or a short error) */
+.chat-att { display: flex; gap: 8px; align-items: center; height: 64px; padding: 0 8px 6px; overflow-x: auto; overflow-y: hidden; flex: none; }
+.chat-att[hidden] { display: none; }
+.chat-att.err-only { height: auto; padding-bottom: 8px; }
+.chat-att .att { position: relative; flex: none; width: 56px; height: 56px; border-radius: 10px; border: 2px solid var(--fur); background: #0006; overflow: hidden; }
+.chat-att .att img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.chat-att .att button { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid var(--ink);
+  background: var(--cream); color: var(--ink); font: 700 12px/1 var(--f14); display: grid; place-items: center; cursor: pointer; }
+.chat-att.busy .att { opacity: .55; }
+.chat-att.busy .att button { display: none; }
+.chat-att .att-err, .chat-att .att-up { font-size: var(--s12); font-family: var(--f14); color: #ffb4a8; line-height: 1.3; min-width: 0; }
+.chat-att .att-up { color: var(--cream); opacity: .8; }
+#chat-pic { width: 34px; height: 46px; border-radius: 10px; background: none; color: var(--cream); opacity: .7; }
+#chat-pic:hover { opacity: 1; }
+.chat.drop .chat-in textarea { outline: 3px dashed var(--fur); outline-offset: 2px; }
+.links button.talk { border: 0; padding: 8px 14px; border-radius: 10px; background: #f2a65a; color: #2a1a12; font: inherit; font-size: var(--s15); font-family: var(--f14); font-weight: 700; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+@media (max-width: 767px) {
+  .chat { inset: 0; left: 0; top: 0; transform: none; width: auto; height: auto; border-radius: 0; border-width: 0 0 0 0; box-shadow: none; }
+  .chat::before, .chat::after { display: none; }
+  .chat-head { border-radius: 0; padding-top: calc(8px + env(safe-area-inset-top)); }   /* title row clear of the status bar / notch */
+}
+
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; }
+}
+
+/* code and screen text in the fixed-width pixel font */
+pre.pane, .bub2 pre, .bub2 code { font-family: var(--fmono); font-size: var(--s12); }
+/* Galmuri14 has no bold; synthetic bold smears the dots, so emphasis is an underline instead */
+.bub2 b, .away-sum b { font-weight: 400; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+button, textarea, input, summary { font-family: inherit; }
+/* visible edge when the sheet overlaps the chat popup */
+.sheet { box-shadow: 0 -8px 40px #000a; border-top: 3px solid var(--border-color); }
+.prow .pn.wrap { white-space: normal; overflow: visible; line-height: 1.4; }
+/* Over-head marks: needs a decision = yellow '?', has a report = blue '!' */
+.bubble.quest { background: #ffcf3f; color: #5a3200; border-color: #5a3200; font-size: 24px; font-family: var(--f11); padding: 0 7px 2px; animation: bob .6s steps(2) infinite; }
+.bubble.quest::after { border-top-color: #5a3200; }
+.bubble.report { background: #7fd1ff; color: #06304a; border-color: #06304a; font-size: 24px; font-family: var(--f11); padding: 0 9px 2px; }
+.bubble.report::after { border-top-color: #06304a; }
+.count.rpt { background: #7fd1ff; color: #06304a; font-weight: 700; }
+.chip.need-ask { border-color: #ffcf3f; background: #ffcf3f33; font-weight: 700; }
+.chip.need-report { border-color: #7fd1ff; background: #7fd1ff26; }
+/* reset button styling for boards */
+button.board { font: inherit; text-align: left; appearance: none; -webkit-appearance: none; border-radius: 0; margin: 0; align-items: stretch; }
+.board .bt { display: flex; } .board .bs { display: block; }
+@media (max-width: 767px) { .board .bs { display: none; } }
+/* row break: cats on one row, bots below */
+.floor .row-break { flex: 0 0 100%; height: 0; }
+.srow .pn i { font-style: normal; color: #a9a4c0; margin-right: 4px; font-variant-numeric: tabular-nums; }
+.srow.due .pv { color: #7fd1ff; } .srow.running .pv { color: #4fe08a; } .srow.failed .pv, .srow.failed .pn { color: #ff8a7a; } .srow.missed { opacity: .55; }
+.sheet .sched-in h4 { margin: 10px 0 0; font-size: var(--s12); color: var(--text-muted); font-weight: 700; }
+.sheet .sched-in .prow { border-bottom-color: var(--border-color); padding: 7px 0; }
+.sheet .sched-in .p2, .sheet .sched-in .pn i { color: var(--text-sub); }
+.sheet .sched-in .pempty { color: var(--text-muted); padding: 6px 0; }
+/* keep button labels on one line */
+.btn-x { white-space: nowrap; flex: none; }
+.sh-head > div { min-width: 0; }
+.sh-head h2 { word-break: break-word; }
+/* failure light: on the bot machine and on the owning cat's desk */
+.cell .warn { position: absolute; top: -2px; right: -2px; z-index: 3; background: #e0503a; color: #ffffff; border: 2px solid #5a0f08; padding: 0 3px; font-weight: 700; line-height: 1.3; white-space: nowrap; animation: pulse 1.4s steps(2) infinite; }
+.cell .warn[hidden] { display: none; }
+.cell .warn.cat { right: 6%; top: 2px; }
+.count.fail { background: #e0503a; color: #ffffff; font-weight: 700; }
+/* chat header buttons: small icon squares */
+.chat-head .chat-x { width: 32px; height: 30px; padding: 0; display: grid; place-items: center; flex: none; }
+.chat-head .chat-x svg { display: block; }
+.chat-head { gap: 6px; }
+.chat-head .chat-who { flex: 1; }
+.chat-head .chat-conn { margin-left: 0; }
+.sysbox .chat-head .chat-x { width: auto; height: auto; padding: 4px 10px; display: inline-block; }
+/* ✕ buttons in the info sheet (dismiss a failure / a request) */
+.xbtn { flex: none; border: 2px solid var(--border-color); background: var(--surface-2); color: var(--text-main); width: 28px; height: 26px; padding: 0; cursor: pointer; font-weight: 700; }
+.xbtn:disabled { opacity: .4; }
+.sheet .sched-in .p2.wrapq { white-space: pre-wrap; word-break: break-word; overflow: visible; }
+/* the reconnect overlay sits above the IME textarea (z 2), or tapping Reconnect would just open the keyboard */
+.chat-lost { z-index: 6; }
+/* key press feedback */
+.chat-keys button.pressed { background: #f2a65a; color: #2a1a12; border-bottom-width: 2px; transform: translateY(2px); }
+
+/* Terminal peek: the terminal slides up over the bubbles, full height */
+.chat-screen.peek #chat-term { position: relative; z-index: 3; clip-path: inset(30px 0 0 0); animation: peek-up .22s steps(6); }
+@keyframes peek-up { from { clip-path: inset(100% 0 0 0); } to { clip-path: inset(30px 0 0 0); } }
+.chat-peek { position: absolute; left: 0; right: 0; top: 0; height: 32px; z-index: 4; display: flex; align-items: center; gap: 6px; padding: 0 8px;
+  background: #f2a65a; color: #2a1a12; border-radius: 8px 8px 0 0; border-bottom: 3px solid #2a1a12; font-size: var(--s12); font-weight: 700; }
+.chat-peek[hidden] { display: none; }
+.chat-peek span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-peek button { flex: none; height: 24px; min-width: 28px; padding: 0 8px; border: 2px solid #2a1a12; background: var(--cream); color: #2a1a12; border-radius: 6px; font: inherit; font-size: var(--s12); font-weight: 700; cursor: pointer; display: grid; place-items: center; }
+.chat-peek button svg { width: 14px; height: 14px; }
+.chat-prompt.stuck { background: #ff9a8a; }
+.chat-prompt.stuck .opts { flex-direction: row; }
+.chat-prompt.stuck button { width: auto; }
+/* status line inside queued bubbles */
+.msg.pending .qs { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 4px; font-size: var(--s12); opacity: .9; }
+.msg.pending.lost .bub2 { outline: 2px dashed #ff5a4a; }
+.msg.pending .qs button { border: 2px solid currentColor; background: none; color: inherit; border-radius: 6px; width: 26px; height: 24px; padding: 0; font: inherit; font-weight: 700; cursor: pointer; }
+.sheet.tall { max-height: calc(100vh - 10px); }
+.chat-prompt button.submit { background: #2a1a00; color: #ffcf3f; justify-content: center; }
+/* multi-select and write-your-own */
+.chat-prompt b small { font-family: inherit; font-size: var(--s12); font-weight: 400; opacity: .75; margin-left: 6px; }
+.chat-prompt button.ck { align-items: flex-start; }
+.chat-prompt button.ck .n { font-size: var(--s15); line-height: 1.2; }
+.chat-prompt button .lb { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.chat-prompt button .lb small { font-weight: 400; opacity: .75; }
+.chat-prompt button.on { background: #2a1a00; color: #ffcf3f; }
+.chat-prompt textarea { width: 100%; box-sizing: border-box; border: 2px solid #2a1a00; border-radius: 10px; padding: 8px 10px; font: inherit; font-size: max(16px, var(--s15)); background: #fff7dc; color: #2a1a00; resize: none; }
+.chat-prompt .mk-foot { display: flex; gap: 6px; width: 100%; }
+.chat-prompt .mk-foot button { flex: 1; justify-content: center; font-weight: 400; }
+.chat-prompt.multi, .chat-prompt:has(#mk-text) { max-height: 70%; }
+.chat-prompt .pq.tabs { font-weight: 700; white-space: nowrap; overflow-x: auto; max-height: none; }
+.chat-prompt .mk-foot button { padding: 6px 4px; }
+/* Wide screens: rooms stack into equal-width columns (masonry), so each room is only as tall as it needs.
+   Phones: one column, urgent rooms first (--order). */
+@media (min-width: 768px) {
+  .office { display: block; column-width: 470px; column-gap: 14px; }
+  .room, .room.wide { break-inside: avoid; margin: 0 0 14px; width: 100%; }
+}
+/* Choice prompt: rows never shrink (the whole prompt scrolls), and a long question scrolls inside its own box */
+.chat-prompt { max-height: 72%; overscroll-behavior: contain; }
+.chat-prompt > * { flex: none; }
+.chat-prompt .pq { max-height: 12em; }
+.chat-prompt.multi, .chat-prompt:has(#mk-text) { max-height: 78%; }
+/* Small text inside 15px bubbles must switch back to the small font, or it renders Galmuri14 at 12px (blurry) */
+.bub2 .tm, .note .tm, .msg.typing .bub2, .msg.pending .qs, .chat-prompt b small, .chat-prompt button .lb small {
+  font-family: var(--f11); font-size: var(--s12); font-weight: 400;
+}
+
+/* ── Header buttons, banner, settings */
+.hbtns { display: flex; gap: 4px; align-items: center; margin-left: auto; }   /* stays right even when it wraps to its own row (phones) */
+.hbtn { display: inline-flex; align-items: center; gap: 4px; height: 34px; min-width: 34px; padding: 0 8px; border: 1px solid transparent; border-radius: 10px;
+  background: none; color: var(--text-main); font: inherit; font-size: var(--s12); cursor: pointer; }
+.hbtn:hover { background: var(--surface-2); }
+.hbtn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.banner { margin: 10px 16px 0; padding: 8px 12px; border-radius: 10px; background: #ffcf3f; color: #2a1a00; line-height: 1.5; }
+.banner[hidden] { display: none; }
+.gauges canvas.clockc { width: calc(14px * var(--px)); height: calc(14px * var(--px)); flex: none; margin-top: calc(4px * var(--px)); }
+.setbox { height: auto; max-height: min(80dvh, 520px); }
+#settings-body { padding: 8px 6px calc(12px + env(safe-area-inset-bottom)); }
+#settings-body fieldset { border: 2px solid #3a3550; border-radius: 10px; margin: 10px 0 0; padding: 8px 10px 10px; }
+#settings-body legend { padding: 0 6px; color: #a9a4c0; font-weight: 700; }
+.sopt { display: flex; align-items: center; gap: 10px; padding: 8px 4px; cursor: pointer; font-family: var(--f14); font-size: var(--s15); }
+.sopt input { width: 18px; height: 18px; accent-color: #f2a65a; }
+.snote { color: #8f8aa8; margin: 12px 4px 0; }
+.links a { font-size: var(--s15); }
+/* Settings → Phone access (Tailscale): steps, copyable command/URL, QR (dark on white, crisp pixels) */
+#settings-body .phone { margin-top: 14px; }
+#settings-body .phone a { color: #f2a65a; }
+.ph-p { margin: 6px 4px; line-height: 1.5; }
+.ph-warn { color: #ffcf3f; }
+.ph-local { margin-top: 12px; color: #a9a4c0; }
+.ph-steps { margin: 4px 0 0; padding-left: 22px; line-height: 1.5; }
+.ph-steps li { margin: 6px 0; }
+.ph-copy { display: flex; align-items: center; gap: 8px; margin: 6px 0; min-width: 0; }
+.ph-copy code { flex: 1; min-width: 0; padding: 6px 8px; border-radius: 8px; background: #14121c; color: #e8e4f8; font-family: ui-monospace, Menlo, monospace;
+  font-size: 13px; overflow-wrap: anywhere; user-select: all; }
+.ph-btn { flex: none; padding: 6px 10px; border: 2px solid #3a3550; border-radius: 8px; background: #2a2638; color: #e8e4f8; font: inherit; cursor: pointer; }
+.ph-btn:hover { background: #3a3550; }
+.ph-qr { width: min(220px, 70vw); margin: 8px auto; padding: 0; border-radius: 6px; overflow: hidden; background: #fff; }
+.ph-qr svg { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+
+/* ── Chat images and the full-screen viewer
+ * EN: Images Claude sent (SendUserFile) or you pasted show as thumbnails in the bubble; tapping one opens #lightbox
+ *     above the chat popup (40) and the keyboard bar (45). Tap the image for 1:1, tap outside / ✕ / Esc to close.
+ * KO: Claude 가 보낸 그림(SendUserFile)과 붙인 그림은 말풍선 속 작은 그림으로 보이고, 누르면 대화 팝업(40)·키 줄(45) 위에
+ *     #lightbox 로 크게 뜬다. 그림을 누르면 원래 크기, 바깥·✕·Esc 로 닫는다.
+ * JA: Claude が送った画像（SendUserFile）や貼った画像は吹き出し内のサムネイルで表示し、タップすると会話ポップアップ（40）・
+ *     キーバー（45）の上に #lightbox で大きく開く。画像タップで等倍、外側・✕・Esc で閉じる。
+ */
+.cimgs { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; }
+.msg.u .cimgs { justify-content: flex-end; }
+.cimg { max-width: min(260px, 100%); max-height: 200px; border-radius: 8px; border: 2px solid #0004; cursor: zoom-in; display: block; background: #0002; object-fit: contain; }
+#lightbox { position: fixed; inset: 0; z-index: 80; background: #000d; display: flex; padding: 16px; overflow: auto; }   /* margin:auto on the img centres it but keeps a zoomed image scrollable from its top-left */
+#lightbox[hidden] { display: none; }
+#lightbox img { margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; border-radius: 6px; }
+#lightbox img.zoom { max-width: none; max-height: none; cursor: zoom-out; }
+#lightbox .lb-save, #lightbox .lb-x { position: fixed; top: calc(12px + env(safe-area-inset-top)); right: 64px; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: #5a5a5ae0; cursor: pointer; line-height: 0; }   /* pixel circle + pixel glyph (svg) */
+#lightbox .lb-save:active, #lightbox .lb-x:active { color: #7a7a7ae8; }
+#lightbox img { -webkit-touch-callout: default; -webkit-user-select: auto; }   /* long-press → Save to Photos works too */
+#lightbox .lb-x { right: 12px; }
+
+/* ── Nyan City (city.js): the title screen in front of the office
+ * EN: html.city-mode = the city is on top (header, office and staff bar hidden); html.city-bg = the office is open and
+ *     the city stays behind it, dimmed. The canvas is scaled by integer factors and anchored bottom-left (see fit()).
+ *     The title and hint use Galmuri at exact multiples of its crisp size (12 → 36 / 48 px, 15 px).
+ * KO: html.city-mode = 도시가 맨 위(머리띠·사무실·직원 줄은 숨김), html.city-bg = 사무실이 열리고 도시는 뒤에 어둡게 남음.
+ *     캔버스는 정수배로 키워 왼쪽 아래에 붙인다(fit()). 제목·안내는 갈무리를 또렷한 크기의 정수배(12 → 36·48px, 15px)로 쓴다.
+ * JA: html.city-mode = 街が一番上（ヘッダー・オフィス・スタッフ列は隠す）、html.city-bg = オフィスが開き街は後ろに暗く残る。
+ *     キャンバスは整数倍で拡大し左下に固定（fit()）。タイトル・案内は Galmuri をくっきり見えるサイズの整数倍（12 → 36・48px、15px）で使う。
+ */
+.city { position: fixed; inset: 0; overflow: hidden; z-index: 0; background: #0b0f26; }
+.city-cv { position: absolute; left: 0; bottom: 0; image-rendering: pixelated; }
+.city-ui { position: absolute; inset: 0; pointer-events: none; }
+.city-ui button { pointer-events: auto; }
+html.city-mode .city { z-index: 25; }
+@media (pointer: coarse) { html.city-mode .city { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } }   /* swipe pans the street (city.js panHooks) */                       /* above the header and bar (20), below popups (30+) */
+html.city-mode, html.city-mode body { overflow: hidden; }
+html.city-mode .top, html.city-mode .office, html.city-mode .bar, html.city-mode .banner { visibility: hidden; opacity: 0; }
+.top, .office, .bar { transition: opacity .12s linear; }
+html.city-bg, html.city-bg body { background: transparent; }
+html.city-bg .city-ui { display: none; }
+html.city-bg .city-cv { filter: brightness(.5) saturate(.85) blur(1.5px); }
+html.city-bg .office, html.city-bg .banner { position: relative; z-index: 1; }
+html.city-bg .top, html.city-bg .bar { background: color-mix(in srgb, var(--card-bg) 84%, transparent); }
+.city-title { position: absolute; left: 8px; right: 8px; text-align: center; pointer-events: none; animation: ct-bob 2.4s steps(1) infinite; }
+.ct-main { margin: 0; font-family: "Galmuri11", sans-serif; font-weight: 700; font-size: 48px; line-height: 1.15; color: #ffd84a; letter-spacing: 3px;
+  -webkit-font-smoothing: none;
+  text-shadow: 3px 0 #2a1a12, -3px 0 #2a1a12, 0 3px #2a1a12, 0 -3px #2a1a12, 3px 3px #2a1a12, -3px 3px #2a1a12, 3px -3px #2a1a12, -3px -3px #2a1a12,
+    0 6px #2a1a12, 3px 6px #2a1a12, -3px 6px #2a1a12, 0 9px #00000060; }
+.ct-sub { display: inline-block; margin: 10px 0 0; padding: 5px 10px; font-family: "Galmuri14", "Galmuri11", sans-serif; font-size: 15px; line-height: 1.2; color: #fff6dc;
+  background: #15131fb8; border: 2px solid #2a1a12; -webkit-font-smoothing: none; }
+@media (max-width: 440px) { .ct-main { font-size: 36px; letter-spacing: 2px; } }
+@keyframes ct-bob { 0% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+.city-wx { position: absolute; top: calc(10px + env(safe-area-inset-top)); left: 10px; font-family: "Galmuri11", sans-serif; font-size: 12px; line-height: 1;
+  padding: 6px 8px; background: #15131fc8; color: #fff6dc; border: 2px solid #2a1a12; border-radius: 4px; white-space: nowrap; -webkit-font-smoothing: none; }
+.city-wx[hidden] { display: none; }
+.city-gear { position: absolute; top: calc(8px + env(safe-area-inset-top)); right: 10px; width: 34px; height: 34px; display: grid; place-items: center;
+  background: #15131fc8; color: #fff6dc; border: 2px solid #2a1a12; border-radius: 6px; cursor: pointer; }
+.city-lang { position: absolute; top: calc(8px + env(safe-area-inset-top)); right: 52px; height: 34px; padding: 0 8px; display: flex; align-items: center; gap: 5px;
+  background: #15131fc8; color: #fff6dc; border: 2px solid #2a1a12; border-radius: 6px; cursor: pointer; font: inherit; font-size: 12px; }
+.city-lang:focus-visible { outline: 3px dashed #ffd84a; outline-offset: 3px; }
+.city-tower { position: absolute; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; border-radius: 4px; }
+.city-tower:focus-visible, .city-gear:focus-visible { outline: 3px dashed #ffd84a; outline-offset: 3px; }
+.city-hint { position: absolute; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; gap: 2px;
+  pointer-events: none; white-space: nowrap; animation: ct-blink 1.2s steps(1) infinite; }
+.city-hint span { font-family: "Galmuri11", sans-serif; font-weight: 700; font-size: 12px; line-height: 1; color: #ffd84a; background: #15131fe0;
+  border: 2px solid #2a1a12; padding: 5px 8px; -webkit-font-smoothing: none; }
+.city-hint i { font-style: normal; font-family: "Galmuri11", sans-serif; font-size: 12px; line-height: 1; color: #ffd84a; text-shadow: 1px 1px #2a1a12; }
+@keyframes ct-blink { 0% { opacity: 1; } 65% { opacity: 0; } }
+.city-credit { position: absolute; left: 0; right: 0; bottom: calc(4px + env(safe-area-inset-bottom)); text-align: center; pointer-events: none;
+  font-family: "Galmuri11", sans-serif; font-size: 12px; line-height: 1; color: #ffffffb8; text-shadow: 1px 1px #000000; -webkit-font-smoothing: none; }
+@media (prefers-reduced-motion: reduce) { .city-title, .city-hint { animation: none; } }
+/* Office layout: centered, at most two columns side by side (owner 11/27). One column up to ~1000px wide, kept to a
+   readable width; two columns from there, the pair centered with empty space on both sides on very wide screens. */
+@media (min-width: 768px) {
+  .office { columns: 2 470px; column-gap: 14px; max-width: 640px; margin-left: auto; margin-right: auto; }
+}
+@media (min-width: 1000px) {
+  .office { max-width: 1120px; }
+}
+
+/* Office layout (JS layoutRooms): one centered column up to 1000px, two centered columns above. Replaces CSS columns. */
+@media (min-width: 768px) {
+  .office { display: flex; flex-direction: column; align-items: center; gap: 14px; columns: auto; column-gap: normal;
+    max-width: 1120px; margin-left: auto; margin-right: auto; }
+  .office > .room { width: min(100%, 620px); margin: 0; }
+  .office.two { flex-direction: row; justify-content: center; align-items: flex-start; }
+  .office .ocol { flex: 0 1 553px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+  .office .ocol > .room { width: 100%; margin: 0; }
+}
+/* Header logo = the Nyan City title style, smaller (Galmuri11 bold at 24px = 2× its crisp size). */
+.top h1 .paw { display: none; }
+#product { font-family: "Galmuri11", sans-serif; font-weight: 700; font-size: 24px; line-height: 1.2; color: #ffd84a; letter-spacing: 2px; -webkit-font-smoothing: none;
+  text-shadow: 2px 0 #2a1a12, -2px 0 #2a1a12, 0 2px #2a1a12, 0 -2px #2a1a12, 2px 2px #2a1a12, -2px 2px #2a1a12, 2px -2px #2a1a12, -2px -2px #2a1a12, 0 4px #2a1a12; }
+
+/* Fixed art scale (--px 3). Narrower screens (phones) don't re-flow the rooms: layoutOffice() scales the whole
+   office with zoom, so a phone shows the same layout as a desktop. Room widths come from the width setting (JS). */
+:root { --px: 3; }
+.office { display: flex; flex-direction: column; align-items: center; gap: 0; columns: auto;
+  max-width: none; margin: 0 auto; padding: 14px 16px; }
+.office .room { flex: none; margin: 0; }
+@media (max-width: 767px) { .office { padding: 10px 8px; gap: 0; } }
+html, body { overflow-x: clip; }   /* clip, not hidden: hidden makes body a scroll box and the sticky header stops sticking */
+
+/* Desktop chat window: resizable from the corner, movable by the header (JS chatWinPlace). */
+.chat.deskwin { transform: none; resize: both; overflow: hidden; min-width: 420px; min-height: 340px; max-width: 98vw; max-height: 98vh; }
+.chat.deskwin .chat-head { cursor: move; }
+.chat.deskwin .chat-head button { cursor: pointer; }
+
+/* ── Desktop chat windows (chatwin.js) ──
+ * EN: Several floating windows, one per cat; each is an iframe running this page in chat-only mode.
+ *     Above the header and staff bar (20), below popup backdrops (30), so the info sheet and settings cover them.
+ * KO: 고양이마다 떠 있는 창 여러 개. 창마다 이 페이지를 '대화만' 모드로 도는 iframe 이다.
+ *     머리띠·직원 줄(20) 위, 팝업 바탕(30) 아래 — 정보 창·설정이 그 위를 덮는다.
+ * JA: 猫ごとに浮かぶ複数の窓。それぞれがこのページを「会話のみ」モードで動かす iframe。
+ *     ヘッダー・スタッフ列（20）より上、ポップアップの背景（30）より下 — 情報シートや設定がその上を覆う。 */
+#chatwins { position: fixed; inset: 0; z-index: 25; pointer-events: none; }
+html.city-mode #chatwins { display: none; }
+.chatwin { position: absolute; pointer-events: auto; filter: drop-shadow(0 14px 28px #0008); }
+.chatwin:not(.front) { filter: drop-shadow(0 8px 16px #0006) brightness(.9); }
+.chatwin iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+#chatwins.busy iframe { pointer-events: none; }
+#chatwins.busy { cursor: move; }
+/* Resize grips on every edge (8px) and corner (18px) of a desktop chat window */
+.cw-grip { position: absolute; z-index: 2; }
+.cw-n, .cw-s { left: 18px; right: 18px; height: 8px; cursor: ns-resize; }
+.cw-n { top: 22px; } .cw-s { bottom: -4px; }   /* top grips sit on the box edge, below the 26px ear strip */
+.cw-e, .cw-w { top: 18px; bottom: 18px; width: 8px; cursor: ew-resize; }
+.cw-e { right: -4px; } .cw-w { left: -4px; }
+.cw-ne, .cw-nw, .cw-se, .cw-sw { width: 18px; height: 18px; }
+.cw-ne { top: 22px; right: -4px; cursor: nesw-resize; } .cw-sw { bottom: -4px; left: -4px; cursor: nesw-resize; }
+.cw-nw { top: 22px; left: -4px; cursor: nwse-resize; } .cw-se { bottom: -4px; right: -4px; cursor: nwse-resize; }
+/* The page inside a window: just the chat box, filling the frame below a 26px strip for the ears. */
+html.chatonly, html.chatonly body { background: transparent; overflow: hidden; }
+html.chatonly .top, html.chatonly .office, html.chatonly .bar, html.chatonly .banner, html.chatonly .sheet-back,
+html.chatonly .sheet, html.chatonly .sysbox { display: none !important; }
+html.chatonly .chat { inset: 26px 4px 4px 4px; left: 4px; top: 26px; transform: none; width: auto; height: auto;
+  border-width: 4px; border-radius: 18px; box-shadow: 0 0 0 4px var(--ink); }
+html.chatonly .chat::before, html.chatonly .chat::after { display: block; }
+html.chatonly .chat-head { border-radius: 12px 12px 0 0; cursor: move; }
+html.chatonly .chat-head button { cursor: pointer; }
+
+/* Phones: only the "Needs you" chip in the header (owner 11/28) */
+@media (max-width: 767px) { .counts .count:not(.need) { display: none; } }
+/* Header: no chips for sleeping agents or running bots (owner 11/28) */
+.counts .count.sleep, .counts .count.bots { display: none; }
+/* Header icons are pixel SVGs; the City label stays for screen readers only */
+.vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* Phones already show the time in the status bar (owner 11/28) */
+@media (max-width: 767px) { .top .clock { display: none; } }
+/* No rubber-band bounce at the top/bottom of the page — it made the pinned header jiggle (owner 11/28) */
+html, body { overscroll-behavior-y: none; }
+
+/* Markdown tables inside chat bubbles */
+.bub2 .mdtbl { overflow-x: auto; margin: 6px 0; max-width: 100%; }
+.bub2 table { border-collapse: collapse; font-size: inherit; }
+.bub2 th, .bub2 td { border: 1px solid #ffffff2e; padding: 4px 8px; text-align: left; vertical-align: top; }
+.bub2 th { background: #ffffff14; font-weight: 400; text-decoration: underline; text-underline-offset: 3px; }
+.msg.u .bub2 th, .msg.u .bub2 td { border-color: #0000002a; }
+.msg.u .bub2 th { background: #0000000f; }
+
+/* ── Floors (storeys) ──
+ * EN: The office is a building: one centered column of storeys (office.js layoutOffice sets every room's width from
+ *     the width setting). Each storey = a sign bar ("3F · name") over its rooms; storeys share walls like one tower.
+ * KO: 사무실은 건물이다. 가운데 한 줄로 층을 쌓는다(방 폭은 office.js layoutOffice 가 폭 설정으로 정함). 층 = 간판
+ *     ("3F · 이름") 아래 방들. 층끼리 벽을 이어 한 건물처럼 보인다.
+ * JA: オフィスは建物。中央 1 列にフロアを積む（部屋の幅は office.js layoutOffice が幅の設定から決める）。フロア =
+ *     看板（「3F · 名前」）の下に部屋。フロア同士は壁をつなげて 1 棟に見せる。 */
+.storey { width: calc(var(--office-w, 612px) + 22px); background: #4a4458; border: 3px solid #1d1b26; border-top: 0;
+  padding: 0 8px 8px; scroll-margin-top: 70px; }
+.storey:first-child { border-top: 3px solid #1d1b26; border-radius: 6px 6px 0 0; box-shadow: 0 -6px 0 -3px #6b6478; }
+.storey:last-child { border-bottom-width: 6px; border-radius: 0 0 4px 4px; }
+.storey + .storey { box-shadow: inset 0 3px 0 #6b6478; }          /* concrete slab between floors */
+.fsign { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 2px; color: #f4efe6; white-space: nowrap; overflow: hidden; }
+.fsign .fno { flex: none; background: #ffd84a; color: #2a1a12; padding: 1px 6px; border: 2px solid #1d1b26; border-radius: 3px;
+  font-family: var(--f14); font-size: var(--s15); line-height: 1.1; }
+.fsign .fname { font-size: var(--s12); font-weight: 700; letter-spacing: 1px; overflow: hidden; text-overflow: ellipsis; opacity: .9; }
+.frooms { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
+.storey.flash .fsign .fno { animation: flash 0.5s steps(2) 3; }
+@keyframes flash { 50% { background: #ffffff; } }
+/* Room floor = [props] [desk block, exactly N desks wide] [props] */
+.room .floor { display: grid; grid-template-columns: var(--side-w, 0px) var(--desks-w, auto) var(--side-w, 0px);
+  column-gap: 4px; justify-content: center; align-items: stretch; flex-wrap: nowrap; }
+.room .desks { display: flex; flex-wrap: wrap; gap: 6px 4px; justify-content: center; align-content: flex-start; min-width: 0; }
+.room .deco-s, .room .deco-e { display: flex; align-items: flex-end; min-width: 0; }
+.room .deco-e { justify-content: flex-end; }
+.floor canvas.deco[hidden] { display: none; }
+
+/* ── Minimap scrollbar (office.js "Minimap scrollbar"): replaces the page scrollbar ── */
+html { scrollbar-width: none; }
+html::-webkit-scrollbar { display: none; }
+.minimap { position: fixed; right: 0; z-index: 19; width: 14px; touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
+.minimap .mm-body { position: absolute; top: 0; right: 0; bottom: 0; width: var(--mm-w, 40px); opacity: 0; transition: opacity .25s;
+  background: color-mix(in srgb, var(--card-bg) 80%, transparent); border-left: 1px solid var(--border-color); pointer-events: none; }
+.minimap canvas { position: absolute; top: 0; left: 0; image-rendering: pixelated; }
+.minimap .mm-blink.on { animation: pulse 1s steps(2) infinite; }
+.minimap .mm-view { position: absolute; right: 2px; width: 3px; border-radius: 2px; background: var(--text-muted); opacity: .7; transition: width .2s, opacity .2s; }
+.minimap.live, .minimap.always { width: var(--mm-w, 40px); }
+.minimap.live .mm-body, .minimap.always .mm-body { opacity: 1; }
+.minimap.live .mm-view, .minimap.always .mm-view { right: 1px; width: calc(var(--mm-w, 40px) - 2px); background: color-mix(in srgb, var(--primary) 18%, transparent);
+  border: 2px solid var(--primary); opacity: 1; cursor: grab; }
+.minimap.drag .mm-view { cursor: grabbing; }
+.minimap .mm-tip { position: absolute; right: calc(var(--mm-w, 40px) + 6px); white-space: nowrap; padding: 3px 8px; border-radius: 6px;
+  background: #1d1b26f0; color: #f4efe6; font-size: var(--s12); pointer-events: none; }
+.minimap .mm-tip[hidden] { display: none; }
+html.mm-always .office { padding-right: calc(16px + var(--mm-w, 40px)); }
+@media (max-width: 767px) { html.mm-always .office { padding-right: calc(8px + var(--mm-w, 30px)); } }
+html.city-mode .minimap, html.chatonly .minimap { display: none; }
+@media (prefers-reduced-motion: reduce) { .minimap .mm-blink.on { animation: none; } }
+
+/* ── Floor shortcuts: pinned chips next to the floors button, and the floors list ── */
+.fchips { display: flex; gap: 4px; }
+.fchip { height: 26px; min-width: 34px; padding: 0 7px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--surface-2);
+  color: var(--text-main); font-family: var(--f14); font-size: var(--s12); cursor: pointer; }
+.fchip:hover { border-color: var(--primary); }
+@media (max-width: 767px) { .top .fchips { display: none; } }
+@media (min-width: 768px) { .fp-pins { display: none; } }   /* wide screens show the pins next to the button */
+.fpop { position: absolute; right: 12px; top: calc(100% + 4px); z-index: 21; width: min(320px, calc(100vw - 24px)); max-height: min(70vh, 460px); overflow-y: auto;
+  background: var(--card-bg); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 12px; box-shadow: 0 10px 28px #0005; padding: 6px; }
+.fpop[hidden] { display: none; }
+.fp-head { font-weight: 700; padding: 6px 8px 4px; color: var(--text-sub); }
+.fp-pins { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 8px 8px; border-bottom: 1px solid var(--border-color); margin-bottom: 4px; }
+.fp-none { color: var(--text-muted); }
+.frow { display: flex; align-items: center; gap: 4px; }
+.fgo { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.fgo:hover, .fstar:hover { background: var(--surface-2); }
+.fgo b { flex: none; min-width: 30px; font-family: var(--f14); font-size: var(--s15); }
+.fgo .fnm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fgo .fct { flex: none; color: var(--text-muted); }
+.fstar { flex: none; width: 36px; height: 36px; border: 0; border-radius: 8px; background: none; color: var(--text-muted); font-size: 18px; cursor: pointer; }
+.fstar.on { color: #e0a800; }
+
+/* Phone chat popup: freeze the page underneath so iOS moves only the visual viewport when the keyboard opens */
+html.chat-lock, html.chat-lock body { overflow: hidden; overscroll-behavior: none; }
+html.chat-lock body { position: fixed; left: 0; right: 0; width: 100%; }
+html.chat-lock.soft body { position: static; }   /* iOS home-screen app: see chat.js openChat */
+/* …and make the document exactly one screen tall, so iOS has nothing to scroll when the keyboard comes: then only the
+   visual viewport moves and its height / offsetTop describe the visible area (the way TmuxFlex does it on the same phone).
+   With overflow alone the office page behind stayed scrollable, iOS scrolled it (scrollY 326) and shrank innerHeight. */
+html.chat-lock.soft, html.chat-lock.soft body { height: 100%; }
+
+/* Behind the office, 'live' mode: dimmed but not blurred (a blur would be recomputed every frame) */
+html.city-bg.city-live .city-cv { filter: brightness(.45) saturate(.85); }
+html.chatonly[data-species="dog"] .chat::before { left: 0; } html.chatonly[data-species="dog"] .chat::after { right: 0; }
+
+/* Arrange bar for desktop chat windows (tile / cascade / close all) */
+#cw-bar { position: fixed; right: 14px; bottom: calc(var(--bar-h, 56px) + 10px); z-index: 26; display: flex; gap: 4px; padding: 4px;
+  background: color-mix(in srgb, var(--card-bg) 92%, transparent); border: 2px solid var(--border-color); border-radius: 10px; box-shadow: 0 6px 18px #0006; }
+#cw-bar[hidden] { display: none; }
+#cw-bar button { font: inherit; font-size: var(--s12); padding: 4px 8px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--surface-2); color: var(--text-main); cursor: pointer; }
+html.city-mode #cw-bar { display: none; }
+
+/* ── Arranging the office (arrange.js): context menu, dialogs, drag and drop ──
+ * EN: Pixel-styled, themed with the same tokens as the rest of the page. Touch screens get 44 px rows.
+ * KO: 도트 느낌의 메뉴·대화 상자. 페이지와 같은 색 토큰을 써서 밝게·어둡게 모두 맞는다. 터치 화면은 줄 높이 44px.
+ * JA: ドット風のメニューとダイアログ。ページと同じ色トークンでライト・ダークの両方に合う。タッチ画面は行の高さ 44px。 */
+#office { -webkit-touch-callout: none; }
+#office .fsign, #office .room .plate { cursor: grab; }
+#office .fsign:focus-visible, #office .room .plate:focus-visible { outline: 3px solid var(--primary); outline-offset: 1px; }
+.ctxmenu { position: fixed; z-index: 60; min-width: 200px; max-width: min(320px, calc(100vw - 16px)); overflow-y: auto; padding: 4px;
+  background: var(--card-bg); color: var(--text-main); border: 3px solid var(--text-main); border-radius: 4px;
+  box-shadow: 4px 4px 0 color-mix(in srgb, var(--text-main) 35%, transparent); font-size: var(--s12); }
+.ctxmenu .cm-i { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 2px;
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+/* The highlight follows a mouse or the keyboard only: on a touch screen :hover sticks to whatever was under the finger
+   when the menu opened, which looked like a selected item. */
+.ctxmenu .cm-i:focus-visible { background: var(--primary); color: var(--primary-contrast); outline: none; }
+@media (hover: hover) { .ctxmenu .cm-i:hover:not([disabled]) { background: var(--primary); color: var(--primary-contrast); } }
+.ctxmenu .cm-i:active:not([disabled]) { background: color-mix(in srgb, var(--primary) 55%, transparent); }
+.ctxmenu .cm-i[disabled] { opacity: .45; cursor: default; }
+.ctxmenu .cm-i.danger:not([disabled]) { color: var(--danger); }
+.ctxmenu .cm-i.danger:hover, .ctxmenu .cm-i.danger:focus-visible { background: var(--danger); color: #fff; }
+.ctxmenu .cm-c { flex: none; width: 14px; text-align: center; }
+.ctxmenu .cm-l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctxmenu .cm-s { flex: none; opacity: .7; }
+.ctxmenu .cm-back { font-weight: 700; }
+.ctxmenu .cm-sep { height: 2px; margin: 4px 6px; background: var(--border-color); }
+.ctxmenu .cm-head { padding: 6px 8px 2px; color: var(--text-muted); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (pointer: coarse) { .ctxmenu .cm-i { min-height: 44px; } .ctxmenu { min-width: 230px; } }
+.mw-dlg-back { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 16px; background: #0007; }
+.mw-dlg { width: min(380px, 100%); padding: 14px; background: var(--card-bg); color: var(--text-main); border: 3px solid var(--text-main);
+  border-radius: 4px; box-shadow: 5px 5px 0 color-mix(in srgb, var(--text-main) 35%, transparent); }
+.mw-dlg.danger { border-color: var(--danger); }
+.mw-dlg-t { margin: 0 0 10px; font-weight: 700; line-height: 1.5; }
+.mw-dlg-h { margin: 6px 0 0; color: var(--text-sub); font-size: var(--s12); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
+.mw-dlg input { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; font-size: 16px; color: var(--text-main); background: var(--surface-2);
+  border: 2px solid var(--border-color); border-radius: 2px; }
+.mw-dlg input:focus { outline: none; border-color: var(--primary); }
+.mw-dlg-b { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.mw-dlg-b button { min-height: 36px; min-width: 76px; padding: 4px 12px; font: inherit; border: 2px solid var(--text-main); border-radius: 2px;
+  background: var(--surface-2); color: var(--text-main); cursor: pointer; }
+.mw-dlg-b .mw-yes { background: var(--primary); color: var(--primary-contrast); border-color: var(--primary); }
+.mw-dlg.danger .mw-yes { background: var(--danger); border-color: var(--danger); color: #fff; }
+.mw-dlg-b button:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+#mw-toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--bar-h, 56px) + 16px); z-index: 65; max-width: calc(100vw - 32px);
+  padding: 8px 14px; background: #1d1b26f0; color: #f4efe6; border: 2px solid #f4efe6; border-radius: 4px; font-size: var(--s12); }
+#mw-toast[hidden] { display: none; }
+html.mw-dragging, html.mw-dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+.mw-ghost { position: fixed; left: 0; top: 0; z-index: 80; pointer-events: none; opacity: .85; }
+.mw-ghost.sprite canvas { display: block; image-rendering: pixelated; filter: drop-shadow(3px 4px 0 #0006); }
+.mw-ghost.sign, .mw-ghost.plate { padding: 3px 10px; background: #ffd84a; color: #2a1a12; border: 2px solid #1d1b26; border-radius: 3px; font-weight: 700; white-space: nowrap; }
+.mw-ghost.plate { background: #1d1b26; color: #f4efe6; border-color: #f4efe6; }
+.mw-drop-line { position: fixed; z-index: 79; pointer-events: none; background: #ffd84a; border: 1px solid #1d1b26; border-radius: 2px; box-shadow: 0 0 8px #ffd84a; }
+.mw-drop-line[hidden] { display: none; }
+.mw-drag-src { opacity: .4; }
+html.mw-drag-agent #office .room, html.mw-drag-bot #office .room { outline: 2px dashed #ffffff60; outline-offset: -6px; }
+#office .room.mw-drop-hot { outline: 4px solid #ffd84a !important; outline-offset: -4px !important; box-shadow: 0 0 14px #ffd84a; }
+#office .storey.mw-drop-hot { box-shadow: inset 0 0 0 3px #ffd84a; }
+.hid-nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#office { -webkit-user-select: none; user-select: none; }
+
+/* ── Text size (settings, per device): html.ts-s / (medium = no class) / ts-l / ts-xl, with the font mode ──
+ * EN: Pixel fonts are crisp only at their design sizes and whole multiples: Galmuri11 at 12 / 24px, Galmuri14 at 15 / 30px.
+ *     So pixel modes climb a ladder of crisp steps (12 → 15 → 24) and swap the face with the size; the smooth system
+ *     font just scales. --s12 = small text, --s15 = large text, --f11 / --f14 = their faces. Inside the office (desk
+ *     name tags, plates, floor signs) text stops at 15px so it still fits under the desks (sprites never grow).
+ * KO: 도트 글꼴은 설계 크기와 그 정수배에서만 또렷하다: Galmuri11 은 12·24px, Galmuri14 는 15·30px. 그래서 도트 모드는 또렷한
+ *     단계(12 → 15 → 24)를 오르며 크기에 맞게 글꼴도 바꾸고, 매끈한 시스템 글꼴은 그냥 키운다. --s12 = 작은 글, --s15 = 큰 글,
+ *     --f11·--f14 = 그 글꼴. 사무실 안(책상 이름표·방 이름판·층 간판)은 책상 밑에 들어가도록 15px 에서 멈춘다(그림은 안 커진다).
+ * JA: ドット書体はデザインサイズとその整数倍でだけくっきり: Galmuri11 は 12・24px、Galmuri14 は 15・30px。だからドットモードは
+ *     くっきりした段（12 → 15 → 24）を上がり、大きさに合わせて書体も替える。なめらかなシステム書体はそのまま拡大する。
+ *     --s12 = 小さい文字、--s15 = 大きい文字、--f11・--f14 = その書体。オフィスの中（机の名札・部屋の札・フロアの看板）は
+ *     机の下に収まるよう 15px で止める（ドット絵は大きくならない）。 */
+:root { --g11: "Galmuri11", var(--sys); --g14: "Galmuri14", "Galmuri11", var(--sys); }
+/* Pixel, small font: 12/12 · 12/15 · 15/15 · 15/24 */
+:root.font-pixel-s.ts-s { --s15: 12px; --f14: var(--g11); }
+:root.font-pixel-s.ts-l { --s12: 15px; --f11: var(--g14); }
+:root.font-pixel-s.ts-xl { --s12: 15px; --f11: var(--g14); --s15: 24px; --f14: var(--g11); }
+/* Pixel, large font: 12/15 · 15/15 · 15/24 · 24/24 */
+:root.font-pixel-l.ts-s { --s12: 12px; --f11: var(--g11); }
+:root.font-pixel-l.ts-l { --s15: 24px; --f14: var(--g11); }
+:root.font-pixel-l.ts-xl { --s12: 24px; --f11: var(--g11); --s15: 24px; --f14: var(--g11); --s12m: 24px; --bar-h: 64px; }
+/* Smooth: 12/14 · 13/15 · 15/17 · 17/20 */
+:root.font-smooth.ts-s { --s12: 12px; --s15: 14px; --s12m: 11px; }
+:root.font-smooth.ts-l { --s12: 15px; --s15: 17px; --s12m: 13px; }
+:root.font-smooth.ts-xl { --s12: 17px; --s15: 20px; --s12m: 15px; }
+/* The office keeps desk-sized text (cap 15px) */
+#office { font-family: var(--f11); font-size: var(--s12); }
+:root.font-pixel-s.ts-xl #office, :root.font-pixel-l.ts-l #office { --s15: 15px; --f14: var(--g14); }
+:root.font-pixel-l.ts-xl #office { --s12: 15px; --s15: 15px; --f11: var(--g14); --f14: var(--g14); }
+:root.font-smooth.ts-xl #office { --s12: 15px; --s15: 17px; }
+/* The wall number boards are fixed-size screens: they keep the Medium size of the current font */
+:root #office .boards { --s12: 12px; --f11: var(--g11); --s15: 15px; --f14: var(--g14); font-family: var(--f11); font-size: var(--s12); }
+:root.font-pixel-l #office .boards { --s12: 15px; --f11: var(--g14); }
+:root.font-smooth #office .boards { --s12: 13px; --f11: var(--sys); --f14: var(--sys); }
+
+/* ── Office position on wide windows (settings, per device): html.opos-l / opos-r; centre = no class.
+ *    Vertical: layoutOffice() gives the office a min-height of the space between the header and the staff bar, so a
+ *    short building sits in the middle; a tall one just grows and scrolls from the top. */
+.office { justify-content: center; }
+@media (min-width: 768px) {
+  html.opos-l .office { align-items: flex-start; }
+  html.opos-r .office { align-items: flex-end; }
+  html.opos-r:not(.mm-always) .office { padding-right: 24px; }   /* clear of the thin minimap line */
+}
+
+/* ── Minimised desktop chat windows (chatwin.js): the frame flies into its chip in the staff bar ── */
+.chatwin.cw-anim { transition: transform .25s ease-in-out, opacity .25s ease-in-out; }
+.chatwin.cw-min { visibility: hidden; pointer-events: none; }
+.chip { position: relative; }
+.chip.cwmin::after { content: ""; position: absolute; left: 18%; right: 18%; bottom: 1px; height: 3px; border-radius: 2px; background: var(--primary); }
+.chip.cwmin { border-color: var(--primary); }
+@media (prefers-reduced-motion: reduce) { .chatwin.cw-anim { transition: none; } }
+
+/* ── Settings groups: "This device" and "Office layout (all devices)" ── */
+.sgroup { margin: 18px 4px 0; padding: 0 0 4px; border-bottom: 2px solid #f2a65a; color: #f4efe6; font-family: var(--f14); font-size: var(--s15); font-weight: 700; letter-spacing: 1px; }
+.sgroup:first-child { margin-top: 4px; }
+.s-apply { display: block; width: 100%; margin: 12px 0 0; padding: 10px 12px; border: 2px solid #2a1a12; border-bottom-width: 4px; border-radius: 10px;
+  background: #f2a65a; color: #2a1a12; font-family: var(--f14); font-size: var(--s15); font-weight: 700; cursor: pointer; }
+.s-apply:hover { filter: brightness(1.08); }
+.s-apply:disabled { opacity: .6; cursor: default; }
+.s-apply:focus-visible { outline: 3px solid #f4efe6; outline-offset: 2px; }
+.s-applied { color: #8fe0a0; margin: 8px 4px 0; }
+.s-applied.err { color: #ff9a8a; }
+
+/* Info sheet of a sleeping agent that has a wake command (office.json agents.<id>.wake) */
+.sh-wake { margin-top: 12px; }
+/* Agent settings in the info sheet (office.js agentSetHTML) */
+.aset { margin-top: 14px; border-top: 1px solid var(--border-color); padding-top: 10px; }
+.aset summary { cursor: pointer; font-size: var(--s14, 14px); font-weight: 700; padding: 6px 0; }
+.aset .as-f { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: var(--s12); color: var(--text-sub); }
+.aset .as-f input, .aset .as-f select { font: inherit; font-size: 16px; padding: 8px 10px; border-radius: 8px; border: 2px solid var(--border-color); background: var(--surface-2); color: var(--text); min-width: 0; width: 100%; box-sizing: border-box; }
+.aset .as-f input:focus-visible, .aset .as-f select:focus-visible { outline: 3px solid var(--primary); outline-offset: 1px; }
+.aset .sopt { padding: 8px 0; }
+.btn-wake { padding: 8px 16px; border: 2px solid var(--line, #0006); border-radius: 10px; background: #ffd23f; color: #2a2100; font: inherit; font-weight: 700; cursor: pointer; }
+.btn-wake:active { transform: translateY(1px); }
+
+/* Input hint icon (chat.js setPh): a one-colour pixel icon right after the hint text, only while the box is empty. */
+#chat-text:placeholder-shown { background-image: var(--ph-ico, none); background-repeat: no-repeat;
+  background-position: var(--ph-x, 0) 50%; background-size: var(--ph-s, 16px) var(--ph-s, 16px); }
+
+/* ── Meeting room (meeting.js): the recorder, the meeting popup, speech bubbles over attendees ── */
+.recorder { align-self: flex-end; margin: 0 4px 2px; padding: 0; border: 0; background: none; cursor: pointer; line-height: 0; }
+.recorder canvas.rec { width: calc(18px * var(--px)); height: calc(16px * var(--px)); image-rendering: pixelated; display: block; }
+.recorder:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.sayb { position: absolute; left: 50%; bottom: calc(100% - 14px); transform: translateX(-50%); z-index: 6; width: max-content; max-width: calc(62px * var(--px));
+  padding: 4px 6px; background: #fff; color: #1a1a1a; border: 2px solid #1a1a1a; border-radius: 6px; font-size: var(--s12); line-height: 1.35;
+  text-align: left; white-space: normal; pointer-events: none; }
+.sayb > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; }
+.sayb.wait { letter-spacing: 2px; animation: sayb-wait 1.2s steps(2) infinite; }
+@keyframes sayb-wait { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .sayb.wait { animation: none; } }
+.cell.meeting > .bub { display: none; }
+.meet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 8px; padding: 0 6px 10px; line-height: 1.5; }
+.meet-body textarea, .meet-body select, .meet-body input[type="number"] { font: inherit; font-size: 16px; color: var(--text-main); background: var(--surface-2); border: 2px solid var(--text-main); border-radius: 2px; padding: 6px; box-sizing: border-box; }
+.meet-body textarea, .meet-body select { width: 100%; }
+.meet-body input[type="number"] { width: 5em; padding: 2px 4px; }
+.mt-l { display: block; margin: 8px 0; font-weight: 700; }
+.mt-modes { border: 2px dotted #3a3550; margin: 8px 0; padding: 6px 8px; display: grid; gap: 6px; }
+.mt-modes legend, .mt-h { font-weight: 700; padding: 0 4px; }
+.mt-pick { display: grid; gap: 4px; padding-left: 22px; }
+.mt-pick .busy { opacity: .6; } .mt-pick i { font-style: normal; font-size: var(--s12); }
+.mt-lim { margin: 8px 0; } .mt-lim label { display: block; margin: 6px 0 0 12px; }
+.mt-note, .mt-none { color: var(--text-sub); font-size: var(--s12); margin: 8px 0; }
+.mt-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 10px 0; }
+.mt-btns button { min-height: 36px; padding: 4px 12px; font: inherit; border: 2px solid var(--text-main); border-radius: 2px; background: var(--card-bg); color: var(--text-main); cursor: pointer; }
+.mt-btns .go { background: var(--primary); color: var(--primary-contrast); border-color: var(--primary); }
+.mt-btns .danger { border-color: var(--danger); color: var(--danger); }
+.mt-topic { font-weight: 700; margin: 6px 0; }
+.mt-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.mt-chip { font-size: var(--s12); padding: 1px 6px; border: 2px solid #3a3550; border-radius: 10px; }
+.mt-chip.done { border-color: #3fae5a; } .mt-chip.asked { border-style: dashed; } .mt-chip.skipped, .mt-chip.timeout { opacity: .6; }
+.mt-log { max-height: 46vh; overflow-y: auto; border-top: 2px dotted #3a3550; border-bottom: 2px dotted #3a3550; padding: 4px 0; }
+.mt-line { padding: 6px 0; border-bottom: 1px dotted #3a3550; } .mt-line:last-child { border-bottom: 0; }
+.mt-line.summary { background: color-mix(in srgb, var(--primary) 12%, transparent); padding: 6px; }
+.mt-line.note b::after { content: " ✎"; }
+.mt-text { overflow-wrap: anywhere; } .mt-text p { margin: 2px 0; }
+.mt-past { list-style: none; margin: 0; padding: 0; }
+.mt-past button { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-bottom: 2px dotted #3a3550; padding: 8px 0; cursor: pointer; }
+.mt-past time { color: #a9a4c0; font-variant-numeric: tabular-nums; } .mt-past i { grid-column: 2; font-style: normal; font-size: var(--s12); color: var(--text-sub); }
+.chat-x[hidden] { display: none; }
+.mt-row { display: flex; align-items: center; gap: 8px; } .mt-r { font-style: normal; font-size: var(--s12); color: var(--text-sub); margin-left: 6px; }
+.mt-r::before { content: "#"; }
+.mt-tell { display: block; margin: 6px 0 0; font-size: var(--s12); } .mt-pass { font-style: normal; color: var(--text-sub); }
+.boards.linked { cursor: pointer; } .boards.linked:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+#linkpop-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--card-bg); }

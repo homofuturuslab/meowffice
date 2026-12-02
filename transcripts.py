@@ -1,0 +1,682 @@
+"""Transcript readers for the chat popup and the state judge.
+
+EN: Reads what agents said, without touching them: Claude Code transcripts (~/.claude) and Antigravity CLI (agy)
+    conversations (~/.gemini/antigravity-cli, SQLite + protobuf). chat_view() builds everything the chat popup
+    shows for one session: bubbles, the choice prompt on screen, the queue and the input-box state.
+KO: 에이전트가 한 말을 읽기만 한다: Claude Code 대화 기록(~/.claude)과 agy 대화(~/.gemini/antigravity-cli, SQLite+protobuf).
+    chat_view() 가 한 세션의 대화 팝업에 필요한 것(말풍선·화면의 선택지·대기 줄·입력창 상태)을 만든다.
+JA: エージェントの発言を読むだけ: Claude Code の会話記録（~/.claude）と agy の会話（~/.gemini/antigravity-cli、SQLite+protobuf）。
+    chat_view() が 1 セッション分の会話ポップアップの中身（吹き出し・画面の選択肢・順番待ち・入力欄の状態）を作る。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+import menus
+import tmux_io
+from config import read_json
+
+CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or (Path.home() / ".claude"))   # Claude Code's own override
+TAIL_BYTES = 64 * 1024
+
+
+def _alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _short(s: str, n: int = 90) -> str:
+    s = " ".join((s or "").split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+
+# ───────────────────────────────────────── Claude Code sessions and transcripts
+# EN: Claude Code writes ~/.claude/sessions/<pid>.json (with the tmux pane and a busy/idle status) and the whole
+#     conversation to ~/.claude/projects/<cwd>/<sessionId>.jsonl. We only read the last few KB/MB of the JSONL.
+# KO: Claude Code 는 ~/.claude/sessions/<pid>.json(tmux 칸·busy/idle 상태)과 대화 전체를 ~/.claude/projects/<폴더>/<세션>.jsonl
+#     에 남긴다. JSONL 은 끝부분만 읽는다.
+# JA: Claude Code は ~/.claude/sessions/<pid>.json（tmux ペイン・busy/idle 状態）と会話全体を ~/.claude/projects/<フォルダ>/<セッション>.jsonl
+#     に残す。JSONL は末尾だけを読む。
+def claude_sessions() -> dict:
+    """tmux session name → live Claude Code session (~/.claude/sessions/<pid>.json)."""
+    out: dict = {}
+    for f in (CLAUDE / "sessions").glob("*.json"):
+        j = read_json(f)
+        if not isinstance(j, dict):
+            continue
+        tm = (j.get("tmux") or "").split(":")[0]
+        if tm and _alive(j.get("pid")):
+            if tm not in out or j.get("updatedAt", 0) > out[tm].get("updatedAt", 0):
+                out[tm] = j
+    return out
+
+
+def transcript_path(cwd: str, session_id: str) -> Path:
+    return CLAUDE / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", cwd) / f"{session_id}.jsonl"
+
+
+# EN: Which conversations each tmux session has used, so "Delete completely" can also remove the ones left behind by
+#     /clear or a restart. Kept in ~/.meowffice/history.json as {tmux session: [record paths]}; nothing is written into
+#     the conversation files themselves. Only conversations seen while Meowffice was running are known.
+# KO: tmux 세션마다 어떤 대화를 썼는지 적어 둔다. "완전히 삭제"가 /clear 나 재시작으로 남은 대화도 함께 지울 수 있게.
+#     ~/.meowffice/history.json 에 {tmux 세션: [기록 경로]} 로 두고 대화 파일 자체에는 아무것도 쓰지 않는다.
+#     냥피스가 켜져 있는 동안 본 대화만 안다.
+# JA: tmux セッションごとに使った会話を記録する。「完全に削除」が /clear や再起動で残った会話も消せるように。
+#     ~/.meowffice/history.json に {tmux セッション: [記録のパス]} として置き、会話ファイル自体には何も書かない。
+#     Meowffice が動いている間に見た会話だけがわかる。
+HISTORY_MAX = 200
+_history: dict | None = None
+
+
+def _history_file() -> Path:
+    from config import DATA
+    return DATA / "history.json"
+
+
+def _history_load() -> dict:
+    global _history
+    if _history is None:
+        j = read_json(_history_file(), {})
+        _history = {str(k): [str(x) for x in v] for k, v in j.items() if isinstance(v, list)} if isinstance(j, dict) else {}
+    return _history
+
+
+def _history_save():
+    f = _history_file()
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_history, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, f)
+    except OSError:
+        pass
+
+
+def note(tmux: str, path: Path):
+    """Remember that this tmux session used this conversation record. Cheap when already known."""
+    h = _history_load()
+    lst = h.setdefault(tmux, [])
+    p = str(path)
+    if p in lst:
+        return
+    lst.append(p)
+    del lst[:-HISTORY_MAX]
+    _history_save()
+
+
+def forget(tmux: str):
+    if _history_load().pop(tmux, None) is not None:
+        _history_save()
+
+
+def note_live(sessions: dict, live: set):
+    """Called on every collect (judge.py) with claude_sessions() and the tmux sessions shown in the office:
+    one note per live Claude Code session."""
+    for tmux, cs in sessions.items():
+        if tmux in live and cs.get("sessionId") and cs.get("cwd"):
+            note(tmux, transcript_path(cs["cwd"], cs["sessionId"]))
+
+
+def records(tmux: str, meta: dict | None = None) -> dict:
+    """Where the conversations of the agent in that tmux session are kept on disk, for "Delete completely"
+    (server.py App.purge): the one it uses now (a live Claude Code or agy is asked directly; a sleeping one is found
+    from its wake command, `--resume <id>` with its folder or `--conversation <id>`) plus the earlier ones noted in
+    history.json. Returns {"files": [Path], "folder": bool}. For Claude Code, when every conversation in a record
+    folder (~/.claude/projects/<folder>, which also holds that folder's memory) is this agent's, the whole folder is
+    listed and "folder" is true; otherwise just the conversations (and their sub-agent folders)."""
+    meta = meta or {}
+    w = meta.get("wake")
+    cmd, cwd = (w.get("cmd") or "", w.get("cwd") or "") if isinstance(w, dict) else (w if isinstance(w, str) else "", "")
+    mine: set = {Path(p) for p in _history_load().get(tmux, [])}
+    cs = claude_sessions().get(tmux)
+    if cs and cs.get("sessionId"):
+        mine.add(transcript_path(cs.get("cwd", ""), cs["sessionId"]))
+    m = re.search(r"(?:--resume|-r)[= ]([0-9a-f]{8}-[0-9a-f-]{27})", cmd)
+    if m and cwd:
+        mine.add(transcript_path(str(Path(os.path.expanduser(cwd)).resolve()), m.group(1)))
+    conv = agy_conversation(tmux)
+    if conv:
+        mine.add(AGY_CONV / f"{conv}.db")
+    m = re.search(r"--conversation[= ]([0-9a-f-]{36})", cmd)
+    if m:
+        mine.add(AGY_CONV / f"{m.group(1)}.db")
+
+    files, whole = [], False
+    folders: dict = {}
+    for p in sorted(mine):
+        if p.suffix == ".jsonl" and p.parent.parent == CLAUDE / "projects" and p.is_file():
+            folders.setdefault(p.parent, []).append(p)
+        elif p.suffix == ".db" and p.parent == AGY_CONV:
+            files += sorted(f for f in AGY_CONV.glob(f"{p.stem}.db*") if f.is_file())
+    for folder, own in folders.items():
+        if set(folder.glob("*.jsonl")) <= set(own):
+            files.append(folder)
+            whole = True
+            continue
+        for p in own:
+            files.append(p)
+            if p.with_suffix("").is_dir():               # sub-agent transcripts and saved tool results
+                files.append(p.with_suffix(""))
+    return {"files": files, "folder": whole}
+
+
+def _tool_brief(name: str, inp) -> str:
+    inp = inp if isinstance(inp, dict) else {}
+    if name.startswith("mcp__"):          # mcp__server__tool → tool
+        name = name.split("__")[-1]
+    for k in ("description", "command", "file_path", "pattern", "url", "query", "prompt", "skill"):
+        v = inp.get(k)
+        if isinstance(v, str) and v:
+            if k == "file_path":
+                v = Path(v).name
+            return f"{name}: {_short(v, 70)}"
+    return name
+
+
+_INJECT = re.compile(r"<(system-reminder|local-command-caveat|command-message|command-args|local-command-stdout)>.*?</\1>", re.S)
+_tail_cache: dict = {}
+
+
+def analyze_transcript(path: Path) -> dict:
+    """Summarise the end of a transcript (last 64 KB). Cached by mtime and size."""
+    try:
+        st = path.stat()
+    except OSError:
+        return {}
+    hit = _tail_cache.get(str(path))
+    if hit and hit[0] == st.st_mtime and hit[1] == st.st_size:
+        return hit[2]
+    with open(path, "rb") as f:
+        f.seek(max(0, st.st_size - TAIL_BYTES))
+        raw = f.read().decode("utf-8", "replace")
+    lines = raw.splitlines()[1:] if st.st_size > TAIL_BYTES else raw.splitlines()
+    pending: dict = {}
+    err_run = 0
+    last_user = last_text = last_role = model = ""
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        role = e.get("type")
+        if role not in ("user", "assistant") or e.get("isSidechain"):
+            continue
+        content = (e.get("message") or {}).get("content")
+        if isinstance(content, str):
+            content = [{"type": "text", "text": content}]
+        if not isinstance(content, list):
+            continue
+        for b in content:
+            if not isinstance(b, dict):
+                continue
+            k = b.get("type")
+            if role == "assistant" and k == "tool_use":
+                pending[b.get("id", "")] = _tool_brief(b.get("name", "?"), b.get("input"))
+                last_role = "tool"
+            elif role == "assistant" and k == "text" and b.get("text", "").strip():
+                last_text, last_role = b["text"].strip(), "assistant"
+            elif role == "assistant" and k == "thinking":
+                last_role = "thinking"
+            elif role == "user" and k == "tool_result":
+                pending.pop(b.get("tool_use_id", ""), None)
+                err_run = err_run + 1 if b.get("is_error") else 0
+                last_role = "tool_result"
+            elif role == "user" and k == "text" and not e.get("isMeta"):
+                t = _INJECT.sub("", _PASTED.sub("", b.get("text", ""))).strip()
+                if t and not t.startswith("<"):
+                    last_user, last_role = t, "user"
+        if role == "assistant":
+            model = (e.get("message") or {}).get("model") or model
+    res = {
+        "pending": list(pending.values())[-1] if pending else "",
+        "errRun": err_run,
+        "lastUser": _short(last_user, 160),
+        "lastText": _short(last_text, 200),
+        "fullText": last_text[-4000:],
+        "asks": menus.ends_with_question(last_text) if last_role == "assistant" else False,
+        "lastRole": last_role,
+        "model": model,
+        "mtime": st.st_mtime,
+    }
+    if len(_tail_cache) > 64:
+        _tail_cache.clear()
+    _tail_cache[str(path)] = (st.st_mtime, st.st_size, res)
+    return res
+
+
+# ───────────────────────────────────────── chat popup: transcript as bubbles
+# EN: Messages typed while Claude is busy are queued by Claude Code; they show up as queue-operation lines and
+#     queued_command attachments, not as user lines — both are read so nothing you sent disappears.
+# KO: Claude 가 일하는 중에 보낸 말은 Claude Code 가 줄을 세운다. user 줄이 아니라 queue-operation 줄과 queued_command 첨부로
+#     남으므로 둘 다 읽는다 — 보낸 말이 사라지지 않게.
+# JA: Claude が作業中に送ったメッセージは Claude Code が順番待ちにする。user 行ではなく queue-operation 行と queued_command 添付に
+#     残るので両方を読む — 送った言葉が消えないように。
+CHAT_BYTES = 3 * 1024 * 1024   # tool results and images are big; 768 KB held only ~17 turns
+CHAT_MAX = 2000                # most bubbles the popup may ask for (it asks for more as you scroll up)
+_chat_cache: dict = {}
+_chat_waiting: dict = {}
+# EN: A multi-line message arrives as a paste, and Claude Code stores it wrapped in <pasted_content id="…">…</pasted_content id="…">.
+#     Only the tags are dropped; the text inside is what the user wrote (otherwise the message looked like injected markup and vanished).
+# KO: 여러 줄 메시지는 붙여넣기로 들어가고, Claude Code 는 그것을 <pasted_content id="…">…</pasted_content id="…"> 로 싸서 기록한다.
+#     태그만 지우고 안의 글은 그대로 둔다(안 그러면 끼워 넣은 표시로 보여 메시지가 사라졌다).
+# JA: 複数行のメッセージは貼り付けとして入り、Claude Code は <pasted_content id="…">…</pasted_content id="…"> で包んで記録する。
+#     タグだけを消して中の文章は残す（そうしないと注入マークアップに見えてメッセージが消えていた）。
+_PASTED = re.compile(r"</?pasted_content\b[^>]*>")
+_CMD_NAME = re.compile(r"<command-name>(.*?)</command-name>", re.S)
+
+# ───────────────────────────────────────── chat images (allow-list)
+# EN: Images in the chat: files Claude sent with SendUserFile, and images the user pasted (stored in the transcript as
+#     "[Image: source: /abs/path]"). The server hands out only paths seen here while parsing a transcript, so
+#     /api/img can never be used to read an arbitrary file.
+# KO: 대화 속 그림: Claude 가 SendUserFile 로 보낸 파일과 사용자가 붙인 그림(기록에 "[Image: source: 절대경로]" 로 남음).
+#     서버는 여기서 기록을 읽다가 본 경로만 건넨다 — /api/img 로 아무 파일이나 읽을 수 없게.
+# JA: 会話内の画像: Claude が SendUserFile で送ったファイルと、ユーザーが貼った画像（記録に "[Image: source: 絶対パス]" で残る）。
+#     サーバーはここで記録を読むときに見たパスだけを渡す — /api/img で任意のファイルを読めないように。
+IMG_EXT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+IMG_MAX = 20_000_000
+_IMG_SRC = re.compile(r"\[Image: source: ([^\]\n]+)\]")
+_IMG_PATH = re.compile(r"(?<![\w/])(/(?:[^\s\\]|\\ )+?\.(?:png|jpe?g|gif|webp))(?=\s|$)", re.I)   # absolute image paths typed/pasted in a message ("\ " = escaped space)
+_img_ok: dict = {}   # path -> content type, filled only while parsing transcripts
+
+
+def _img_allow(path: str) -> bool:
+    p = Path(path)
+    ct = IMG_EXT.get(p.suffix.lower())
+    if not ct or not p.is_absolute() or not p.is_file():
+        return False
+    if len(_img_ok) > 2000:
+        _img_ok.clear()
+    _img_ok[str(p)] = ct
+    return True
+
+
+def allow_image(path: str) -> bool:
+    """Images pasted into the chat box (server.save_upload): showable before they reach a transcript."""
+    return _img_allow(path)
+
+
+def image_file(path: str) -> tuple | None:
+    """(bytes, content type) for an image seen in a transcript; None for any other path."""
+    ct = _img_ok.get(path)
+    if not ct:
+        return None
+    try:
+        p = Path(path)
+        if p.stat().st_size > IMG_MAX:
+            return None
+        return p.read_bytes(), ct
+    except OSError:
+        return None
+
+
+def _user_item(raw: str, id_: str, ts: str) -> dict | None:
+    """One user message as a chat item, or None when nothing of it is the user's own text. Used for ordinary user lines
+    and for messages sent while the agent was working (stored as queued_command attachments), so both show pasted
+    pictures as pictures."""
+    t = _INJECT.sub("", _CMD_NAME.sub(r"/\1", _PASTED.sub("", raw))).strip()
+    # Pasted images are stored as "[Image: source: path]" — drop the marker, show the picture
+    imgs = [m for m in _IMG_SRC.findall(t) if _img_allow(m)]
+    t = _IMG_SRC.sub("", t).strip()
+    # Image paths pasted after the text (the chat's image paste sends "<text> /path/a.png /path/b.png"):
+    # show them as thumbnails and drop them from the text.
+    for m in list(_IMG_PATH.finditer(t)):
+        path = m.group(1).replace("\\ ", " ")
+        if _img_allow(path):
+            imgs.append(path)
+            t = t.replace(m.group(0), "", 1)
+    t = t.strip()
+    if t.startswith(("[Image #", "[Image: original", "<")):
+        t = ""
+    if not imgs and not t:
+        return None
+    it = {"id": id_, "role": "u", "kind": "text", "text": t[:8000], "ts": ts}
+    if imgs:
+        it["paths"] = imgs
+    return it
+
+
+def chat_items(path: Path, limit: int = 150) -> list:
+    """Transcript tail → [{id, role u|a, kind text|tool, text, ts, ok}]. Thinking is left out.
+    Also records Claude Code's queue (messages sent while it was working) in _chat_waiting."""
+    try:
+        st = path.stat()
+    except OSError:
+        return []
+    limit = max(1, min(int(limit), CHAT_MAX))
+    # Read 3 MB of the transcript's end per 150 bubbles asked for (older history is read only when scrolled to).
+    nbytes = min(CHAT_BYTES * -(-limit // 150), 40 * 1024 * 1024)
+    hit = _chat_cache.get(str(path))
+    if hit and hit[0] == st.st_mtime and hit[1] == st.st_size and (hit[3] >= nbytes or hit[3] >= st.st_size):
+        return hit[2][-limit:]
+    with open(path, "rb") as f:
+        f.seek(max(0, st.st_size - nbytes))
+        raw = f.read().decode("utf-8", "replace")
+    lines = raw.splitlines()[1:] if st.st_size > nbytes else raw.splitlines()
+    items: list = []
+    tools: dict = {}
+    waiting: list = []
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        role = e.get("type")
+        if role == "queue-operation":
+            # enqueue → dequeue (taken next) / remove (read mid-turn or deleted) / popAll (user took them back)
+            op, c = e.get("operation"), e.get("content")
+            if op == "enqueue":
+                waiting.append({"text": _PASTED.sub("", c).strip() if isinstance(c, str) else "", "raw": c, "ts": e.get("timestamp", "")})
+            elif op == "popAll":
+                waiting.clear()
+            elif waiting:
+                i = next((i for i, w in enumerate(waiting) if w.get("raw") == c), 0) if isinstance(c, str) else 0
+                waiting.pop(i)
+            continue
+        if role == "attachment" and not e.get("isSidechain"):
+            # Messages sent while Claude was working are stored as queued_command attachments,
+            # not user lines; without this they vanish from the chat.
+            a = e.get("attachment") or {}
+            if a.get("type") == "queued_command" and (a.get("origin") or {}).get("kind") == "human" and isinstance(a.get("prompt"), str):
+                it = _user_item(a["prompt"], e.get("uuid", ""), a.get("timestamp") or e.get("timestamp", ""))
+                if it:
+                    items.append(it)
+            continue
+        if role not in ("user", "assistant") or e.get("isSidechain"):
+            continue
+        content = (e.get("message") or {}).get("content")
+        if isinstance(content, str):
+            content = [{"type": "text", "text": content}]
+        if not isinstance(content, list):
+            continue
+        ts, uid = e.get("timestamp", ""), e.get("uuid", "")
+        for n, b in enumerate(content):
+            if not isinstance(b, dict):
+                continue
+            k = b.get("type")
+            if role == "assistant" and k == "text" and b.get("text", "").strip():
+                items.append({"id": f"{uid}:{n}", "role": "a", "kind": "text", "text": b["text"].strip()[:8000], "ts": ts})
+            elif role == "assistant" and k == "tool_use" and b.get("name") == "SendUserFile":
+                # Files sent to the user: show images as pictures in the bubble
+                inp = b.get("input") or {}
+                files = inp.get("files") if isinstance(inp, dict) else None
+                paths = [f for f in (files or []) if isinstance(f, str) and _img_allow(f)]
+                if paths:
+                    items.append({"id": f"{uid}:{n}", "role": "a", "kind": "image", "paths": paths,
+                                  "text": str(inp.get("caption") or "")[:300], "ts": ts})
+            elif role == "assistant" and k == "tool_use":
+                it = {"id": f"{uid}:{n}", "role": "a", "kind": "tool", "ts": ts, "ok": None,
+                      "text": _tool_brief(b.get("name", "?"), b.get("input"))}
+                tools[b.get("id", "")] = it
+                items.append(it)
+            elif role == "user" and k == "tool_result":
+                it = tools.get(b.get("tool_use_id", ""))
+                if it:
+                    it["ok"] = not b.get("is_error")
+            elif role == "user" and k == "text":
+                if e.get("isMeta") or e.get("isCompactSummary"):
+                    continue
+                it = _user_item(b.get("text", ""), f"{uid}:{n}", ts)
+                if it:
+                    items.append(it)
+            elif role == "user" and k == "image":
+                items.append({"id": f"{uid}:{n}", "role": "u", "kind": "text", "text": "[image]", "ts": ts})
+    if len(_chat_cache) > 16:
+        _chat_cache.clear()
+    _chat_cache[str(path)] = (st.st_mtime, st.st_size, items, nbytes)
+    _chat_waiting[str(path)] = [{"text": w["text"], "ts": w["ts"]} for w in waiting if w["text"].strip() and not w["text"].lstrip().startswith("<")][-20:]
+    return items[-limit:]
+
+
+def last_ask(path: Path) -> dict | None:
+    """The last AskUserQuestion input in the transcript (full question text and option
+    descriptions), single-question only. On a small terminal the question is cut off on screen."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 1_500_000))
+            raw = f.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    for line in reversed(raw.splitlines()):
+        if '"AskUserQuestion"' not in line:
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("type") != "assistant":
+            continue
+        for b in (e.get("message") or {}).get("content") or []:
+            if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion":
+                qs = (b.get("input") or {}).get("questions") or []
+                if len(qs) != 1:
+                    return None
+                q = qs[0]
+                return {"question": str(q.get("question", ""))[:2000],
+                        "options": [{"label": str(o.get("label", ""))[:200], "description": str(o.get("description", ""))[:400]}
+                                    for o in q.get("options") or []]}
+    return None
+
+
+def chat_view(tmux: str, limit: int = 150) -> dict:
+    """Everything the chat popup needs for one session: bubbles, the prompt on screen,
+    whether the input box is blocked or has leftover text, and Claude Code's queue."""
+    raw = tmux_io.capture_raw(tmux)
+    lines = menus.plain(raw)
+    pr = menus.prompt(lines)
+    cs = claude_sessions().get(tmux)
+    if cs:
+        tp = transcript_path(cs.get("cwd", ""), cs.get("sessionId", ""))
+        items = chat_items(tp, limit)
+        hit = _chat_cache.get(str(tp))
+        try:
+            more = bool(hit) and (len(hit[2]) > len(items) or hit[3] < tp.stat().st_size)   # older bubbles exist
+        except OSError:
+            more = False
+        if pr and pr.get("multi"):
+            ask = last_ask(tp)
+            # Attach the transcript's full question only if it is the same question (first option).
+            if ask and ask["options"] and pr["rows"] and ask["options"][0]["label"].strip() == pr["rows"][0]["label"].strip():
+                pr["ask"] = ask
+        return {"tmux": tmux, "source": "claude", "items": items, "more": more, "prompt": pr,
+                "waiting": _chat_waiting.get(str(tp), []),
+                "blocked": bool(not pr and menus.blocked(lines)), "box": "" if pr else menus.input_box(raw)}
+    conv = agy_conversation(tmux)
+    if conv:
+        note(tmux, AGY_CONV / f"{conv}.db")
+        items = agy_items(conv, limit)
+        hit = _agy_cache.get(conv)
+        more = bool(hit) and (len(hit[2]) > len(items) or hit[5])
+        return {"tmux": tmux, "source": "agy", "items": items, "more": more, "prompt": pr}
+    return {"tmux": tmux, "source": "", "items": None, "prompt": pr}
+
+
+# ───────────────────────────────────────── Antigravity CLI (agy) conversations
+# KO: agy 대화는 공개된 형식이 없어 실물을 풀어 본 필드 경로로 읽는다 — agy 가 바뀌면 빈 목록이 되고 터미널 보기만 남는다.
+# JA: agy の会話は形式が公開されていないため、実物を解析したフィールドの位置で読む — agy が変わると空になり、端末表示だけが残る。
+# Stored in ~/.gemini/antigravity-cli/conversations/<id>.db (SQLite), table `steps`, as protobuf
+# blobs. There is no published schema; these field paths were found by inspection and will break
+# if agy changes (then the chat just shows the terminal):
+#   step_type 14 user input (.19.2) · 15 agy reply (.20.1 text, .20.7.2 tool name, .20.7.3 args JSON)
+#   132 tool result · 101 injected notice (.114.1; cron: .114.2.1 title + .114.4.4 body) · 17 error (.24.3.1)
+#   metadata field 1 = timestamp. Opened read-only (immutable).
+AGY_CONV = Path.home() / ".gemini" / "antigravity-cli" / "conversations"
+_agy_cache: dict = {}
+
+
+def _varint(b: bytes, i: int) -> tuple:
+    v = sh = 0
+    while i < len(b):
+        x = b[i]
+        i += 1
+        v |= (x & 0x7F) << sh
+        sh += 7
+        if not x & 0x80:
+            break
+    return v, i
+
+
+def _pb_strings(b: bytes, depth: int = 0, path: str = "") -> list:
+    """Walk protobuf without a schema and yield (field path, text) in order."""
+    i, out = 0, []
+    while i < len(b):
+        key, i = _varint(b, i)
+        f, wt = key >> 3, key & 7
+        if wt == 0:
+            _, i = _varint(b, i)
+        elif wt == 1:
+            i += 8
+        elif wt == 5:
+            i += 4
+        elif wt == 2:
+            ln, i = _varint(b, i)
+            chunk = b[i:i + ln]
+            i += ln
+            p = f"{path}.{f}"
+            try:
+                s = chunk.decode("utf-8")
+                ok = len(s) >= 2 and sum(ch.isprintable() or ch in "\n\t\r" for ch in s) / len(s) > 0.97
+            except UnicodeDecodeError:
+                s, ok = "", False
+            if ok:
+                out.append((p, s))
+            elif depth < 5 and ln:
+                out += _pb_strings(chunk, depth + 1, p)
+        else:
+            break
+    return out
+
+
+def _pb_time(meta) -> str:
+    try:
+        if meta and meta[0] == 0x0A:
+            _, i = _varint(meta, 1)
+            if meta[i] == 0x08:
+                sec, _ = _varint(meta, i + 1)
+                return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sec))
+    except (IndexError, ValueError, OverflowError):
+        pass
+    return ""
+
+
+_agy_conv: dict = {}   # agy pid -> (checked at, conversation id or None)
+
+
+def agy_conversation(tmux: str) -> str | None:
+    """The conversation id of the agy running in that session: `agy --conversation <id>`, or, for an agy started
+    without one (a new conversation), the conversations/<id>.db file it has open (there is none until its first message)."""
+    pid = tmux_io.pane_pid(tmux)
+    if not pid:
+        return None
+    kids = []
+    for line in tmux_io.cmd("ps", "-axo", "pid=,ppid=,command=").stdout.splitlines():
+        p = line.split(None, 2)
+        if len(p) == 3 and p[1] == pid:
+            m = re.search(r"--conversation[= ]([0-9a-f-]{36})", p[2])
+            if m:
+                return m.group(1)
+            if re.search(r"(^|/)agy(\s|$)", p[2]):
+                kids.append(p[0])
+    now = time.time()
+    for k in kids:
+        t, conv = _agy_conv.get(k, (0, None))
+        if not conv and now - t > 5:           # lsof is slow: ask at most every 5 s until the file shows up
+            m = re.search(r"conversations/([0-9a-f-]{36})\.db\b", tmux_io.cmd("lsof", "-p", k, timeout=5).stdout)
+            conv = m.group(1) if m else None
+            if len(_agy_conv) > 64:
+                _agy_conv.clear()
+            _agy_conv[k] = (now, conv)
+        if conv:
+            return conv
+    return None
+
+
+def agy_items(conv: str, limit: int = 150) -> list:
+    import sqlite3
+    db = AGY_CONV / f"{conv}.db"
+    try:
+        st = db.stat()
+    except OSError:
+        return []
+    hit = _agy_cache.get(conv)
+    try:
+        w = (AGY_CONV / f"{conv}.db-wal").stat(); wal = (w.st_mtime, w.st_size)
+    except OSError:
+        wal = None   # agy writes new steps to the -wal file first; it is part of the change check
+    limit = max(1, min(int(limit), CHAT_MAX))
+    steps = max(400, limit * 3)
+    if hit and hit[0] == st.st_mtime and hit[1] == st.st_size and hit[3:4] == (wal,) and hit[4] >= steps:
+        return hit[2][-limit:]
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)
+        rows = con.execute("select idx, step_type, metadata, step_payload from steps order by idx desc limit ?", (steps,)).fetchall()
+        con.close()
+    except sqlite3.Error:
+        return hit[2] if hit else []       # agy is writing; try next round
+    items: list = []
+    last_tools: list = []
+    for idx, stype, meta, payload in reversed(rows):
+        ts = _pb_time(meta)
+        strs = _pb_strings(payload or b"")
+        first = lambda path: next((s for p, s in strs if p == path), "")  # noqa: E731
+        if stype == 14:
+            t = first(".19.2").strip()
+            # Image paths pasted after the text (chat image paste) → thumbnails, same as for Claude Code.
+            imgs = []
+            for m in list(_IMG_PATH.finditer(t)):
+                path = m.group(1).replace("\\ ", " ")
+                if _img_allow(path):
+                    imgs.append(path)
+                    t = t.replace(m.group(0), "", 1)
+            t = t.strip()
+            if t or imgs:
+                it = {"id": f"g{idx}", "role": "u", "kind": "text", "text": t[:8000], "ts": ts}
+                if imgs:
+                    it["paths"] = imgs
+                items.append(it)
+        elif stype == 15:
+            t = first(".20.1").strip()
+            if t:
+                items.append({"id": f"g{idx}", "role": "a", "kind": "text", "text": t[:8000], "ts": ts})
+            last_tools = []
+            name = ""
+            for p, s in strs:
+                if p == ".20.7.2":
+                    name = s
+                elif p == ".20.7.3":
+                    try:
+                        arg = json.loads(s)
+                    except ValueError:
+                        arg = {}
+                    val = next((v for v in arg.values() if isinstance(v, str) and v), "") if isinstance(arg, dict) else ""
+                    it = {"id": f"g{idx}:{len(last_tools)}", "role": "a", "kind": "tool", "ts": ts, "ok": None,
+                          "text": f"{name or 'tool'}: {_short(val, 70)}" if val else (name or "tool")}
+                    last_tools.append(it)
+                    items.append(it)
+        elif stype == 132:
+            if last_tools:
+                last_tools.pop(0)["ok"] = True
+        elif stype == 101:
+            head = first(".114.1")
+            if head.startswith("Reminder:"):
+                continue
+            title, body = first(".114.2.1"), first(".114.4.4")
+            t = (f"⏰ {title}\n{body}" if title else head).strip()
+            if t:
+                items.append({"id": f"g{idx}", "role": "s", "kind": "text", "text": t[:1500], "ts": ts})
+        elif stype == 17:
+            t = first(".24.3.1")
+            if t:
+                items.append({"id": f"g{idx}", "role": "s", "kind": "text", "text": "✕ " + t[:500], "ts": ts, "err": True})
+    if len(_agy_cache) > 8:
+        _agy_cache.clear()
+    _agy_cache[conv] = (st.st_mtime, st.st_size, items, wal, steps, len(rows) >= steps)
+    return items[-limit:]

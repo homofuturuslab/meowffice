@@ -1,0 +1,41 @@
+# Changelog
+
+## v0.1.0 — first public release
+
+Meowffice turns the AI coding agents in your tmux sessions into a pixel-art cat office you can watch and answer from a browser or a phone.
+
+**The office**
+- Finds Claude Code, Antigravity (agy), Codex, opencode and shell sessions in tmux and seats each one at a desk.
+- Shows who is working, waiting, asleep, needs a decision (**?**), has a report (**!**) or hit an error (✕).
+- Rooms stack into floors of a tower; a minimap scrollbar and floor buttons move between them.
+- Idle cats leave their desks and wander; off-duty ones nap on the lounge sofas.
+- Bots (any script that writes a small JSON status file) appear as machines; wall monitors show CPU, GPU and memory.
+- Five casts: cats, dogs, a mixed zoo, dinosaurs and sea creatures, each with its own city.
+
+**Talking to agents**
+- Chat bubbles or the real terminal for every session; switch with one button.
+- Permission prompts and multiple-choice questions become buttons.
+- Paste or drop up to 4 images; save images from the chat on a phone.
+- Scroll up for older messages; scroll the terminal with the wheel or a finger.
+- On-screen keys (esc, tab, arrows, ^C …) and direct Korean / Japanese typing on phones.
+
+**Nyan City**
+- A title screen with a street, taxis, walking cats, real weather and a day–night sky; tap the tower to enter.
+
+**Arranging**
+- Drag cats, rooms and floors; right-click (long-press on phones) for names, outfits, fur, room themes and more.
+- A built-in MCP server lets agents decorate the office themselves.
+- Wake a sleeping agent from its menu, or by dragging it to a room, with a command you set in office.json.
+- Agents can set the office up themselves: a guide for agents (AGENT_GUIDE.md, the `office_guide` tool, an installable skill), `mcp_server.py --install claude|agy|codex|opencode`, new tools `theme_set` and `concierge_set`.
+- Basement floors (B1, B2 …) below the lobby, added by hand.
+- A fixed lobby on 1F with a concierge NPC that can be linked to a resident agent.
+- Put a running agent to sleep from its menu, or by dragging it to the lounge (closes its tmux session, or runs your own sleep command).
+
+**Setup**
+- Python 3.9+ standard library only, plus tmux. `python3 server.py --demo` needs neither tmux nor agents.
+- `--install` starts it at login (launchd on macOS, systemd on Linux). Homebrew formula included.
+- Meeting room: ask several agents the same question once, with a moderator's summary; attendees gather with speech bubbles, and a tape recorder keeps the records.
+- "Delete completely" in an agent's menu closes its session, forgets its settings and moves its conversation record to the Trash.
+- `--app` makes a launcher icon (Meowffice.app, or a .desktop entry); it starts Meowffice if needed and opens it in a window of its own.
+- Listens on 127.0.0.1 only; Tailscale Serve or a token for other devices.
+- English, 한국어, 日本語; light and dark; look-and-feel settings shared across your devices.

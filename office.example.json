@@ -1,0 +1,45 @@
+{
+  "_comment": "Copy to office.json (or ~/.config/meowffice/office.json). Every key is optional. Agents are keyed by tmux session name.",
+  "rooms": [
+    {"id": "control", "theme": "control", "name": {"en": "Control room", "ko": "관리실", "ja": "管理室"}},
+    {"id": "news", "theme": "news", "name": {"en": "Newsroom", "ko": "편집실", "ja": "編集室"}},
+    {"id": "lab", "theme": "lab", "name": {"en": "Lab", "ko": "연구실", "ja": "研究室"}},
+    {"id": "dev", "theme": "dev", "name": {"en": "Dev room", "ko": "개발실", "ja": "開発室"}},
+    {"id": "game", "theme": "game", "name": {"en": "Game room", "ko": "게임방", "ja": "ゲーム部屋"}},
+    {"id": "mail", "theme": "mail", "name": {"en": "Mail room", "ko": "우편실", "ja": "郵便室"}},
+    {"id": "lounge", "theme": "lounge", "name": {"en": "Lounge", "ko": "라운지", "ja": "ラウンジ"}}
+  ],
+  "floors": [
+    {"id": "hq", "name": {"en": "Head office", "ko": "본부", "ja": "本部"}, "rooms": ["control", "news"], "level": 4},
+    {"id": "rnd", "name": "R&D", "rooms": ["lab", "dev"]},
+    {"id": "fun", "name": {"en": "Arcade & post", "ko": "오락·우편", "ja": "遊び・郵便"}, "rooms": ["game", "mail"]}
+  ],
+  "_floors": "Top floor first. Numbered from the bottom (1F), or give a floor an integer \"level\" to fix its number. Rooms left out get one floor each; the lounge is the bottom floor (1F) unless you place it.",
+  "species": "cat",
+  "_species": "Office animals for every device: cat (Meowffice), dog (Bowffice) or zoo (Zooffice, each agent its own animal; set agents.<session>.animal to pick one). A device's own choice in Settings wins.",
+  "default_room": "dev",
+  "show_sleeping": true,
+  "ignore": ["scratch"],
+  "agents": {
+    "planner":  {"room": "control", "name": "planner", "kind": "claude", "outfit": "boss",
+                 "role": {"en": "Plans the week", "ko": "주간 계획", "ja": "週の計画"}},
+    "coder":    {"room": "dev", "kind": "claude", "outfit": "coder", "role": "Builds features",
+                 "wake": {"cwd": "~/projects/app", "cmd": "claude --continue"}},
+    "reviewer": {"room": "dev", "kind": "claude", "outfit": "trader", "fur": "tuxedo", "role": "Reviews pull requests"},
+    "writer":   {"room": "news", "kind": "claude", "outfit": "editor", "role": "Writes release notes"},
+    "mailcat":  {"room": "mail", "kind": "agy", "outfit": "postman", "fur": "cheese", "role": "Sorts the inbox"}
+  },
+  "bots": [
+    {"id": "scraper", "name": {"en": "Scraper bot", "ko": "수집 봇", "ja": "収集ボット"}, "category": "web",
+     "owner": "coder", "status_file": "~/.meowffice/bots/scraper.json",
+     "summary": "Collects public pages. Its script writes {\"state\": \"running\", \"title\": \"page 3/10\", \"at\": 1767225600}"},
+    {"id": "arcade", "name": "Arcade bot", "category": "game", "room": "game", "status_file": "status/arcade.json"}
+  ],
+  "board": {
+    "room": "news",
+    "items": [
+      {"label": "STARS", "file": "stats.json", "key": "stars", "series_key": "stars_daily", "sub": "today", "color": "#ffe14a"},
+      {"label": "ISSUES", "value": 7, "sub": "open", "color": "#7fd1ff"}
+    ]
+  }
+}

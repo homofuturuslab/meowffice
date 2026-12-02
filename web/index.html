@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="referrer" content="no-referrer" />
+<title>Meowffice</title>
+<script>
+  // Apply the saved light/dark choice before first paint (no flash). No choice = follow the OS.
+  try { var th = localStorage.getItem('mw.theme'); if (th === 'light' || th === 'dark') document.documentElement.dataset.theme = th; } catch (e) { /* storage blocked */ }
+  // Inside a desktop chat window (chatwin.js): only the chat popup is shown.
+  if (new URLSearchParams(location.search).get('chatonly')) document.documentElement.classList.add('chatonly');
+</script>
+<!-- Installable as an app (no address bar): Chrome/Edge "Install app", Safari "Add to Dock", iPhone "Add to Home Screen" -->
+<link rel="manifest" href="manifest.webmanifest" />
+<meta name="theme-color" content="#141320" />
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
+<link rel="apple-touch-icon" href="icons/icon-180.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="Meowffice" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header class="top">
+  <h1><span class="paw" aria-hidden="true">🐾</span> <span id="product">Meowffice</span></h1>
+  <div class="counts" id="counts" aria-live="polite"></div>
+  <span class="clock" id="clock"></span>
+  <span class="hbtns">
+    <span class="fchips" id="fav-chips"></span>
+    <button class="hbtn" id="floors-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="fpop"><svg width="16" height="16" viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 0h10v1h-10zM2 1h1v3h-1zM9 1h1v3h-1zM4 2h1v1h-1zM7 2h1v1h-1zM2 4h8v1h-8zM2 5h1v3h-1zM9 5h1v3h-1zM4 6h1v1h-1zM7 6h1v1h-1zM2 8h8v1h-8zM2 9h1v2h-1zM9 9h1v2h-1zM5 9h2v2h-2zM0 11h12v1h-12z"/></svg></button>
+    <button class="hbtn" id="city-btn" type="button"><svg width="16" height="16" viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M7 1h2v1h-2zM7 2h2v1h-2zM2 3h2v1h-2zM7 3h2v1h-2zM2 4h2v1h-2zM6 4h4v1h-4zM1 5h4v1h-4zM6 5h1v1h-1zM9 5h1v1h-1zM1 6h1v1h-1zM4 6h1v1h-1zM6 6h4v1h-4zM11 6h1v1h-1zM1 7h4v1h-4zM6 7h1v1h-1zM9 7h1v1h-1zM11 7h1v1h-1zM1 8h1v1h-1zM4 8h1v1h-1zM6 8h4v1h-4zM11 8h1v1h-1zM1 9h4v1h-4zM6 9h1v1h-1zM9 9h3v1h-3zM1 10h1v1h-1zM4 10h1v1h-1zM6 10h4v1h-4zM11 10h1v1h-1zM0 11h12v1h-12z"/></svg><span id="city-lbl" class="vh">City</span></button>
+    <button class="hbtn" id="lang" type="button"><svg width="16" height="16" viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M4 0h4v1h-4zM2 1h2v1h-2zM5 1h2v1h-2zM8 1h2v1h-2zM1 2h1v1h-1zM4 2h1v1h-1zM7 2h1v1h-1zM10 2h1v1h-1zM1 3h1v1h-1zM4 3h1v1h-1zM7 3h1v1h-1zM10 3h1v1h-1zM0 4h12v1h-12zM0 5h1v1h-1zM4 5h1v1h-1zM7 5h1v1h-1zM11 5h1v1h-1zM0 6h1v1h-1zM4 6h1v1h-1zM7 6h1v1h-1zM11 6h1v1h-1zM0 7h12v1h-12zM1 8h1v1h-1zM4 8h1v1h-1zM7 8h1v1h-1zM10 8h1v1h-1zM1 9h1v1h-1zM4 9h1v1h-1zM7 9h1v1h-1zM10 9h1v1h-1zM2 10h2v1h-2zM5 10h2v1h-2zM8 10h2v1h-2zM4 11h4v1h-4z"/></svg><span id="lang-code">EN</span></button>
+    <button class="hbtn" id="theme" type="button"><span aria-hidden="true">◐</span></button>
+    <button class="hbtn" id="gear" type="button"><svg width="16" height="16" viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M5 0h2v1h-2zM2 1h1v1h-1zM4 1h4v1h-4zM9 1h1v1h-1zM1 2h10v1h-10zM2 3h3v1h-3zM7 3h3v1h-3zM1 4h3v1h-3zM8 4h3v1h-3zM0 5h4v1h-4zM8 5h4v1h-4zM0 6h4v1h-4zM8 6h4v1h-4zM1 7h3v1h-3zM8 7h3v1h-3zM2 8h3v1h-3zM7 8h3v1h-3zM1 9h10v1h-10zM2 10h1v1h-1zM4 10h4v1h-4zM9 10h1v1h-1zM5 11h2v1h-2z"/></svg></button>
+  </span>
+  <!-- Floors list: tap to jump, ★ to pin (office.js "Floor shortcuts") -->
+  <div class="fpop" id="fpop" hidden></div>
+</header>
+<div class="banner" id="banner" role="status" hidden></div>
+
+<!-- While you were away: opened from the notice board on the control-room wall -->
+<!-- A page of your own opened from the wall board (office.json board.link) -->
+<section class="chat sysbox" id="linkpop" role="dialog" aria-modal="true" aria-labelledby="linkpop-title" hidden>
+  <header class="chat-head">
+    <div class="chat-who"><b id="linkpop-title"></b></div>
+    <button class="chat-x" id="linkpop-close" style="margin-left:auto"></button>
+  </header>
+  <iframe id="linkpop-frame" title="" referrerpolicy="no-referrer"></iframe>
+</section>
+
+<!-- Meeting room (meeting.js): start a meeting, follow the one running, read old ones -->
+<section class="chat sysbox" id="meet" role="dialog" aria-modal="true" aria-labelledby="meet-title" hidden>
+  <header class="chat-head">
+    <div class="chat-who"><b id="meet-title"></b><span id="meet-sum"></span></div>
+    <button class="chat-x" id="meet-back" style="margin-left:auto" hidden></button>
+    <button class="chat-x" id="meet-close"></button>
+  </header>
+  <div class="meet-body" id="meet-body"></div>
+</section>
+
+<section class="chat sysbox" id="away" role="dialog" aria-modal="true" aria-labelledby="away-title" hidden>
+  <header class="chat-head">
+    <div class="chat-who"><b id="away-title">WHILE YOU WERE AWAY</b><span id="away-sum"></span></div>
+    <button class="chat-x" id="away-ok" style="margin-left:auto"></button>
+    <button class="chat-x" id="away-close"></button>
+  </header>
+  <ul class="away-list" id="away-list"></ul>
+</section>
+
+<main class="office" id="office" aria-label="Office"></main>
+
+<nav class="bar" id="bar" aria-label="Staff"></nav>
+
+<div class="sheet-back" id="sheet-back" hidden></div>
+<section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-name" hidden></section>
+
+<!-- Chat popup: bubbles from the transcript, or the live terminal (xterm.js redrawn from tmux) -->
+<section class="chat" id="chat" role="dialog" aria-modal="true" aria-labelledby="chat-name" hidden>
+  <header class="chat-head">
+    <canvas id="chat-face" width="16" height="11"></canvas>
+    <div class="chat-who"><b id="chat-name"></b><span id="chat-state"></span></div>
+    <span class="chat-conn" id="chat-conn"></span>
+    <button class="chat-x" id="chat-info"></button>
+    <button class="chat-x" id="chat-mode" hidden></button>
+    <button class="chat-x" id="chat-close"></button>
+  </header>
+  <div class="chat-screen"><div id="chat-term"></div>
+    <!-- Phone typing into the terminal: compose here, send only the difference (IME bridge) -->
+    <textarea id="chat-ime" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" hidden></textarea>
+    <div class="chat-log" id="chat-log" hidden aria-live="polite"></div>
+    <!-- Terminal peek: slides the terminal up for screens that never reach the transcript (/usage …) -->
+    <div class="chat-peek" id="chat-peek" hidden><span id="peek-msg"></span><button type="button" id="peek-x"></button></div>
+    <div class="chat-lost" id="chat-lost" hidden><span id="chat-lost-msg"></span><button id="chat-retry"></button></div>
+  </div>
+  <div class="chat-prompt" id="chat-prompt" hidden></div>
+  <div class="chat-keys" id="chat-keys"></div>
+  <!-- Pasted / dropped images wait here as chips until Send (hidden while empty, so nothing moves) -->
+  <div class="chat-att" id="chat-att" hidden></div>
+  <form class="chat-in" id="chat-form">
+    <button type="button" id="chat-pic"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M1.5 3h13v10h-13z"/><path d="M1.5 11l4-4 3 3 2-2 4 4"/><circle cx="11" cy="6" r="1.2"/></svg></button>
+    <input type="file" id="chat-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+    <textarea id="chat-text" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+    <button type="submit" id="chat-send"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><ellipse cx="5.2" cy="10.2" rx="2.1" ry="2.7" transform="rotate(-18 5.2 10.2)"/><ellipse cx="9.4" cy="5.6" rx="2.2" ry="2.9" transform="rotate(-6 9.4 5.6)"/><ellipse cx="14.6" cy="5.6" rx="2.2" ry="2.9" transform="rotate(6 14.6 5.6)"/><ellipse cx="18.8" cy="10.2" rx="2.1" ry="2.7" transform="rotate(18 18.8 10.2)"/><path d="M12 11.2c-3.3 0-6.6 3.6-6.6 6.4 0 2.1 1.7 3.2 3.4 3.2 1.3 0 2.1-.7 3.2-.7s1.9.7 3.2.7c1.7 0 3.4-1.1 3.4-3.2 0-2.8-3.3-6.4-6.6-6.4z"/></svg></button>
+  </form>
+</section>
+
+<!-- Off-duty list: opened from the LED board on the lounge wall (cats past the 4 newest sleepers) -->
+<section class="chat sysbox" id="offduty" role="dialog" aria-modal="true" aria-labelledby="offduty-title" hidden>
+  <header class="chat-head">
+    <div class="chat-who"><b id="offduty-title"></b><span id="offduty-sum"></span></div>
+    <button class="chat-x" id="offduty-close" style="margin-left:auto"></button>
+  </header>
+  <ul class="away-list off-list" id="offduty-list"></ul>
+</section>
+
+<!-- Processes: opened from a wall monitor -->
+<section class="chat sysbox" id="sys" role="dialog" aria-modal="true" aria-labelledby="sys-title" hidden>
+  <header class="chat-head">
+    <div class="sys-tabs" id="sys-tabs"></div>
+    <button class="chat-x" id="sys-close" style="margin-left:auto"></button>
+  </header>
+  <h3 id="sys-title"></h3>
+  <div class="sys-list" id="sys-list"></div>
+  <p class="sys-note" id="sys-note" hidden></p>
+</section>
+
+<!-- Settings: pixel-art scale, text style, city (saved per device) and phone access (Tailscale) -->
+<section class="chat sysbox setbox" id="settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+  <header class="chat-head">
+    <div class="chat-who"><b id="settings-title">Settings</b></div>
+    <button class="chat-x" id="settings-close" style="margin-left:auto"></button>
+  </header>
+  <div class="sys-list" id="settings-body"></div>
+</section>
+
+<!-- Plain scripts sharing one global scope; order matters (see base.js). -->
+<script src="sprites.js"></script>
+<script src="city.js"></script>
+<script src="base.js"></script>
+<script src="i18n.js"></script>
+<script src="qr.js"></script>
+<script src="office.js"></script>
+<script src="chat.js"></script>
+<script src="chatwin.js"></script>
+<script src="arrange.js"></script>
+<script src="meeting.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

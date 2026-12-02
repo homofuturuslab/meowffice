@@ -1,0 +1,337 @@
+"""tmux access: list sessions, read screens, type keys, scroll, resize.
+
+EN: Every call uses an argv list (never a shell string) and the exact-match target "=NAME:", so a session
+    called "dev" can never hit "dev-2". The tmux binary is found via PATH, then Homebrew paths, because
+    non-login shells often lack Homebrew on PATH. Keys are sent as tmux key names (Up, Enter, C-c…) so tmux
+    encodes them the way the pane expects; text goes through a paste buffer (no length limit, bracketed paste).
+KO: 모든 호출은 셸 문자열이 아닌 인자 목록이고, 대상은 정확히 일치하는 "=이름:" 이다("dev" 가 "dev-2" 를 집지 않게).
+    tmux 는 PATH → Homebrew 경로 순으로 찾는다(로그인 셸이 아니면 PATH 에 Homebrew 가 없는 일이 많다). 키는 tmux 키 이름으로
+    보내 그 칸에 맞게 바뀌게 하고, 글은 붙여넣기 버퍼로 넣는다(길이 제한 없음, bracketed paste).
+JA: すべての呼び出しはシェル文字列ではなく引数リストで、対象は完全一致の "=名前:"（"dev" が "dev-2" を拾わない）。
+    tmux は PATH → Homebrew のパスの順に探す（ログインシェルでないと PATH に Homebrew がないことが多い）。キーは tmux のキー名で送り、
+    ペインに合わせて変換させる。文字は貼り付けバッファ経由で入れる（長さ制限なし、bracketed paste）。
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+
+
+def _find_tmux() -> str:
+    # Non-login shells (launch agents, IDEs) often lack Homebrew's bin dir on PATH.
+    for p in (shutil.which("tmux"), "/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"):
+        if p and os.path.exists(p):
+            return p
+    return "tmux"
+
+
+TMUX = _find_tmux()
+
+
+def run(*args, timeout: float = 3, stdin: str | None = None) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run([TMUX, *args], capture_output=True, text=True, timeout=timeout, input=stdin)
+    except (OSError, subprocess.TimeoutExpired):
+        return subprocess.CompletedProcess([TMUX, *args], 1, "", "")
+
+
+def cmd(*args, timeout: float = 3) -> subprocess.CompletedProcess:
+    """Run a non-tmux command (ps, vm_stat …) without raising."""
+    try:
+        return subprocess.run(list(args), capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return subprocess.CompletedProcess(list(args), 1, "", "")
+
+
+def target(name: str) -> str:
+    return f"={name}:"
+
+
+def available() -> bool:
+    return run("-V").returncode == 0
+
+
+# ───────────────────────────────────────── tmux discovery and program detection
+# EN: tmux reports the pane's current command; for node/python launchers (or Claude's versioned native binary)
+#     we look at the foreground processes on the pane's tty to find the real CLI.
+# KO: tmux 가 알려 주는 현재 명령이 node·python 같은 실행기(또는 버전 이름의 Claude 실행 파일)면, 그 tty 의 전경 프로세스로 진짜 CLI 를 찾는다.
+# JA: tmux が返す現在のコマンドが node・python などのランチャー（またはバージョン名の Claude 実行ファイル）なら、その tty の前面プロセスから本当の CLI を探す。
+# First match wins. Names are compared with the executable's basename; package paths catch
+# CLIs launched through node/python ("node …/@anthropic-ai/claude-code/cli.js").
+PROGRAMS = [
+    ("claude", ("claude",), ("@anthropic-ai/claude-code",)),
+    ("agy", ("agy", "antigravity"), ()),
+    ("codex", ("codex",), ("@openai/codex",)),
+    ("opencode", ("opencode",), ("opencode-ai",)),
+]
+_LAUNCHERS = {"node", "bun", "deno", "npx", "npm", "python", "python3", "uv", "uvx", "pipx"}
+
+
+def _program_of(argv: list[str]) -> str:
+    names = [os.path.basename(a).lower() for a in argv[:3] if not a.startswith("-")]
+    joined = " ".join(argv)
+    for key, bins, pkgs in PROGRAMS:
+        if any(n in bins for n in names) or any(pk in joined for pk in pkgs):
+            return key
+    return ""
+
+
+def _foreground_by_tty() -> dict:
+    out = cmd("ps", "-A", "-o", "tty=,stat=,args=", timeout=5).stdout
+    found: dict = {}
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and "+" in parts[1]:
+            found.setdefault(parts[0], []).append(parts[2].split())
+    return found
+
+
+_SELF: list = []
+
+
+def own_session() -> str:
+    """The tmux session this server itself runs in (if started inside tmux) — it is not an agent, so it is hidden."""
+    if not _SELF:
+        name = ""
+        if os.environ.get("TMUX") and os.environ.get("TMUX_PANE"):
+            r = run("display-message", "-p", "-t", os.environ["TMUX_PANE"], "#{session_name}")
+            name = r.stdout.strip() if r.returncode == 0 else ""
+        _SELF.append(name)
+    return _SELF[0]
+
+
+def sessions(ignore=()) -> list[dict]:
+    """Live sessions with the program running in their active pane ("claude", "agy" or "")."""
+    me = own_session()
+    if me:
+        ignore = set(ignore) | {me}
+    out = run("list-sessions", "-F",
+              "#{session_name}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_tty}\t#{session_attached}")
+    if out.returncode != 0:
+        return []
+    fg = None
+    items = []
+    for line in out.stdout.splitlines():
+        p = line.split("\t")
+        if len(p) < 5 or p[0] in ignore:
+            continue
+        name, command, path, tty, attached = p[:5]
+        prog = _program_of([command])
+        base = os.path.basename(command).lower()
+        if not prog and (base in _LAUNCHERS or base.startswith("python") or re.match(r"^\d+\.\d+", base)):
+            if fg is None:
+                fg = _foreground_by_tty()
+            for argv in fg.get(tty.replace("/dev/", ""), []):
+                prog = _program_of(argv)
+                if prog:
+                    break
+        items.append({"name": name, "command": command, "path": path, "tty": tty,
+                      "attached": attached not in ("", "0"), "program": prog})
+    return items
+
+
+def start(name: str, cmdline: str, cwd: str = "") -> bool:
+    """Wake an agent: a new detached session named `name` in `cwd`, with `cmdline` typed into its shell
+    (typed, not run as the session's command, so the session survives when the program quits)."""
+    args = ["new-session", "-d", "-s", name, "-x", "200", "-y", "50"]
+    if cwd:
+        args += ["-c", cwd]
+    if run(*args, timeout=10).returncode != 0:
+        return False
+    if cmdline:
+        run("send-keys", "-t", target(name), "-l", cmdline)
+        run("send-keys", "-t", target(name), "Enter")
+    return True
+
+
+def exists(name: str) -> bool:
+    return bool(name) and run("has-session", "-t", target(name)).returncode == 0
+
+
+def capture_raw(name: str, history: int = 150) -> list[str]:
+    """Bottom of the pane with colours (-e) and wrapped lines joined (-J), for parsing."""
+    r = run("capture-pane", "-p", "-e", "-J", "-S", f"-{history}", "-t", target(name))
+    return r.stdout.rstrip("\n").splitlines() if r.returncode == 0 else []
+
+
+def pane_state(name: str) -> dict:
+    """Does the program want mouse events (wheel goes to it) / is it full-screen (alt screen)?"""
+    r = run("display-message", "-p", "-t", target(name), "#{alternate_on}\t#{mouse_any_flag}")
+    p = r.stdout.strip().split("\t")
+    if r.returncode != 0 or len(p) < 2:
+        return {"alt": False, "mouse": False}
+    return {"alt": p[0] == "1", "mouse": p[1] == "1"}
+
+
+def pane_pid(name: str) -> str:
+    r = run("list-panes", "-t", target(name), "-F", "#{pane_pid}")
+    lines = r.stdout.strip().splitlines()
+    return lines[0] if lines else ""
+
+
+# ───────────────────────────────────────── screen for the terminal view
+def screen(name: str) -> dict | None:
+    """The visible screen as rows of text with SGR colour codes, plus cursor and size.
+    While the pane is in copy-mode (scrolled back) it returns the scrolled view instead."""
+    r = run("display-message", "-p", "-t", target(name),
+            "#{pane_width}\t#{pane_height}\t#{cursor_x}\t#{cursor_y}\t#{pane_in_mode}\t#{scroll_position}\t#{cursor_flag}\t#{session_attached}")
+    p = r.stdout.strip().split("\t")
+    if r.returncode != 0 or len(p) < 8 or not p[0].isdigit():
+        return None
+    cols, rows, cx, cy = int(p[0]), int(p[1]), int(p[2] or 0), int(p[3] or 0)
+    in_mode = p[4] == "1"
+    pos = int(p[5]) if p[5].isdigit() else 0
+    args = ["capture-pane", "-p", "-e", "-t", target(name)]
+    if in_mode and pos:
+        args += ["-S", str(-pos), "-E", str(rows - 1 - pos)]
+    c = run(*args)
+    if c.returncode != 0:
+        return None
+    lines = c.stdout.split("\n")[:rows]
+    return {"cols": cols, "rows": rows, "cx": cx, "cy": cy, "cursor": p[6] == "1" and not in_mode,
+            "inMode": in_mode, "attached": p[7] not in ("", "0"), "lines": lines}
+
+
+# ───────────────────────────────────────── input channel
+# EN: A pane in copy-mode (scrolled back) would eat keys as copy-mode commands, so normal input leaves it first.
+#     Mouse-wheel reports (keepMode) are the exception. A per-session lock keeps concurrent requests in order.
+# KO: 이력 보기(copy-mode) 중인 칸은 키를 copy-mode 명령으로 먹으므로 보통 입력은 먼저 그 모드를 끝낸다(휠 신호는 예외).
+#     세션마다 잠금을 두어 동시에 온 요청도 순서대로 들어가게 한다.
+# JA: 履歴表示（copy-mode）中のペインはキーを copy-mode のコマンドとして食べるので、普通の入力は先にそのモードを抜ける（ホイールは例外）。
+#     セッションごとのロックで、同時に来たリクエストも順番どおりに入れる。
+# Escape sequences the page sends, mapped to tmux key names. Key names let tmux encode the
+# key the way the pane expects (e.g. application cursor mode).
+_SEQ_KEYS = {
+    "\x1b[A": "Up", "\x1b[B": "Down", "\x1b[C": "Right", "\x1b[D": "Left",
+    "\x1bOA": "Up", "\x1bOB": "Down", "\x1bOC": "Right", "\x1bOD": "Left",
+    "\x1b[H": "Home", "\x1b[F": "End", "\x1b[1~": "Home", "\x1b[4~": "End",
+    "\x1b[5~": "PageUp", "\x1b[6~": "PageDown", "\x1b[2~": "IC", "\x1b[3~": "DC", "\x1b[Z": "BTab",
+    "\x1bOP": "F1", "\x1bOQ": "F2", "\x1bOR": "F3", "\x1bOS": "F4", "\x1b[15~": "F5",
+    "\x1b[17~": "F6", "\x1b[18~": "F7", "\x1b[19~": "F8", "\x1b[20~": "F9", "\x1b[21~": "F10",
+}
+_TOKEN = re.compile(r"\x1b\[<[\d;]*[Mm]"          # SGR mouse report (wheel): passed through literally
+                    r"|\x1b\[[\d;]*[A-Za-z~]|\x1bO[A-Z]"
+                    r"|[\x00-\x1f\x7f]"
+                    r"|[^\x00-\x1f\x7f]+")
+_CTRL = {"\r": "Enter", "\n": "C-j", "\t": "Tab", "\x7f": "BSpace", "\x1b": "Escape", "\x08": "BSpace", "\x00": "C-Space"}
+
+
+def _keys(data: str) -> list[tuple[str, list[str]]]:
+    """Split input into [("lit", [text]) | ("key", [names…])] runs, in order."""
+    out: list[tuple[str, list[str]]] = []
+
+    def add(kind, item):
+        if out and out[-1][0] == kind and kind == "key":
+            out[-1][1].append(item)
+        elif out and out[-1][0] == kind == "lit":
+            out[-1][1][0] += item
+        else:
+            out.append((kind, [item]))
+
+    for m in _TOKEN.finditer(data):
+        t = m.group(0)
+        if t in _SEQ_KEYS:
+            add("key", _SEQ_KEYS[t])
+        elif t in _CTRL:
+            add("key", _CTRL[t])
+        elif len(t) == 1 and ord(t) < 0x20:
+            add("key", "C-" + chr(ord(t) + 96))
+        else:
+            add("lit", t)
+    return out
+
+
+_locks: dict = {}
+_locks_guard = threading.Lock()
+
+
+def _lock(name: str) -> threading.Lock:
+    with _locks_guard:
+        return _locks.setdefault(name, threading.Lock())
+
+
+def exit_copy_mode(name: str):
+    r = run("display-message", "-p", "-t", target(name), "#{pane_in_mode}")
+    if r.stdout.strip() == "1":
+        run("send-keys", "-t", target(name), "-X", "cancel")
+
+
+def send(name: str, data: str, paste: bool = False, keep_mode: bool = False) -> bool:
+    """Type `data` into the session. `paste` goes through a tmux buffer (no size limit, and
+    bracketed paste when the app asked for it); otherwise keys are sent in order."""
+    if not data:
+        return True
+    with _lock(name):
+        if not keep_mode:
+            # In copy-mode, keys would drive copy-mode instead of reaching the program.
+            exit_copy_mode(name)
+        if paste:
+            buf = "meowffice-" + re.sub(r"[^A-Za-z0-9_-]", "_", name)[:40]
+            if run("load-buffer", "-b", buf, "-", stdin=data).returncode != 0:
+                return False
+            return run("paste-buffer", "-b", buf, "-d", "-p", "-t", target(name)).returncode == 0
+        ok = True
+        for kind, items in _keys(data):
+            if kind == "lit":
+                ok = run("send-keys", "-t", target(name), "-l", "--", items[0]).returncode == 0 and ok
+            else:
+                ok = run("send-keys", "-t", target(name), *items).returncode == 0 and ok
+        return ok
+
+
+def scroll(name: str, pages: int = 0, lines: int = 0, exit_: bool = False) -> bool:
+    """Scroll tmux history (positive = back in time). copy-mode -e leaves by itself at the bottom."""
+    if exit_:
+        exit_copy_mode(name)
+        return True
+    if lines:
+        what, n = ("scroll-up" if lines > 0 else "scroll-down"), abs(lines)
+    elif pages:
+        what, n = ("page-up" if pages > 0 else "page-down"), abs(pages)
+    else:
+        return False
+    t = target(name)
+    return run("copy-mode", "-e", "-t", t, ";", "send-keys", "-t", t, "-X", "-N", str(min(n, 500)), what).returncode == 0
+
+
+# ───────────────────────────────────────── size
+# The terminal view may resize a session's window to fit the browser, but only when nobody is
+# attached to it (resizing would break someone's real terminal). resize-window pins the window
+# to a manual size, so we undo that when the view closes or stops polling.
+_resized: dict = {}
+
+
+def resize(name: str, cols: int, rows: int, claim: bool = True) -> bool:
+    """Size the session's window for a page. claim=False (a page fitting on its own, not because the user did
+    something in it) is refused while another page's size is still held: two pages showing the same session
+    would otherwise flip the pane between their widths. The held size is let go by reset_size / reset_stale."""
+    cols, rows = max(20, min(int(cols), 400)), max(5, min(int(rows), 200))
+    if not claim and name in _resized:
+        return False
+    r = run("display-message", "-p", "-t", target(name), "#{session_attached}")
+    if r.returncode != 0 or r.stdout.strip() not in ("", "0"):
+        return False
+    ok = run("resize-window", "-t", target(name), "-x", str(cols), "-y", str(rows)).returncode == 0
+    if ok:
+        _resized[name] = time.time()
+    return ok
+
+
+def touch(name: str):
+    if name in _resized:
+        _resized[name] = time.time()
+
+
+def reset_size(name: str):
+    if _resized.pop(name, None) is not None:
+        run("set-option", "-w", "-u", "-t", target(name), "window-size")
+
+
+def reset_stale(idle: float = 30.0):
+    for name, t in list(_resized.items()):
+        if time.time() - t > idle:
+            reset_size(name)

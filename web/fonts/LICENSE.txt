@@ -1,0 +1,7 @@
+Galmuri (갈무리) 2.40.3 — https://github.com/quiple/galmuri
+License: SIL Open Font License 1.1 (OFL-1.1) — https://openfontlicense.org
+Source: https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/
+Files: Galmuri11.woff2, Galmuri11-Bold.woff2, Galmuri14.woff2, GalmuriMono11.woff2
+Crisp sizes: Galmuri11 / GalmuriMono11 = 12px, Galmuri14 = 15px (and their multiples).
+
+Full license text (with the font author's copyright notice): OFL.md in this folder.
