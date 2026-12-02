@@ -599,6 +599,7 @@ MEOWFFICE_TOKEN=길고-어려운-비밀 python3 server.py --host 0.0.0.0
 ## 만든 사람과 감사의 말
 
 - 기획·디자인: **HomoFuturus** · 코드는 **Claude Code** 와 함께 작성했습니다.
+- 만든 과정과 뒷이야기는 블로그에 적었습니다: [클로드코드 여러 개를 고양이 사무실로 — 냥피스 공개](https://blog.naver.com/minicat6/224501650256)
 - 글꼴: 이민서 님의 [Galmuri](https://github.com/quiple/galmuri) — SIL Open Font License 1.1 (`web/fonts/OFL.md`)
 - 터미널: [xterm.js](https://github.com/xtermjs/xterm.js) — MIT
 - 도트 그림은 모두 코드로 그리며(`web/sprites.js`, `web/city.js`), 그림 파일은 쓰지 않습니다.
