@@ -9,6 +9,7 @@
 - Fixed: when tmux was briefly too busy to list its sessions, every agent was shown asleep and then awake again. The last good list is now kept for up to two minutes.
 - Fixed: the tape recorder now lists past meetings while a meeting is running, opens even when the meeting engine is busy, and says so when the records cannot be loaded.
 - Fixed: minutes that were still being written are no longer lost when the server restarts.
+- Fixed: changing a room's theme from its menu now redraws the room at once (it used to wait for the next change in the office).
 
 ## v0.1.0 — first public release
 
