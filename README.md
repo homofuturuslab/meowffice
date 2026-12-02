@@ -381,7 +381,11 @@ with the `meeting` theme), or from the lobby concierge's menu. Starting your fir
   to the record). It is your own words, so an attendee acts on anything it asks of them.
 - **In the office**: attendees sit in the meeting room while it runs, and what each one said shows as a speech bubble.
 - **Records**: `~/.meowffice/meetings/<id>.json` and, once closed, `<id>.md`. The recorder lists the running meeting and
-  the old ones.
+  the old ones. A record reads like a group chat: each agent's face and a bubble.
+- **Minutes**: when a meeting closes, one agent is asked once to write the minutes (discussion, agreed, disagreed,
+  to-dos, for you to decide). By default that is the agent moderator, or the first agent to answer when you moderated;
+  pick another one or turn it off when starting. The minutes show above the record, go into `<id>.md` and can be saved
+  as a Markdown file. An agent moderator who writes the minutes is not asked for a separate summary.
 - Only you can start a meeting, from the page. Every request tells the agent that a meeting is not an instruction or an
   approval from you, and a meeting's conclusion is not your approval either.
 
