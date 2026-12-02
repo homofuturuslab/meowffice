@@ -274,8 +274,8 @@ Settings shows the line to run for each agent program:
 |---|---|
 | three dots in a bubble, typing | working |
 | sitting quietly | waiting for you to say something |
-| **?** bubble, yellow frame | needs your decision: a permission prompt or a question |
-| **!** bubble | finished, with a report you have not read yet |
+| Yellow speech bubble, yellow frame | needs your decision: the question and its choices are in the bubble (a small **?** if there is nothing to show). × hides it |
+| A speech bubble with a sentence | finished: the closing sentence of its new reply. Open the chat or press × to close it; it is closed on every device |
 | ✕ bubble, fur on end | an error (several tool failures in a row) |
 | empty chair | the agent is away from its desk for a moment (roaming) |
 | asleep on a sofa, **Zz** | listed in office.json but has no tmux session |

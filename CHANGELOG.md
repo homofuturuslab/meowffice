@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The **!** over a finished agent is now a speech bubble with the closing sentence of its reply, and a waiting agent shows its question and choices. Closing a bubble (or opening the chat) closes it on every device.
+- Meeting room speech bubbles stay within their desk.
+
 ## v0.1.0 — first public release
 
 Meowffice turns the AI coding agents in your tmux sessions into a pixel-art cat office you can watch and answer from a browser or a phone.

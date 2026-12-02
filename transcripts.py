@@ -32,6 +32,23 @@ def _alive(pid) -> bool:
         return False
 
 
+def last_sentence(text: str, n: int = 140) -> str:
+    """The closing sentence of a reply, for the speech bubble over the agent's desk: markdown marks, code blocks and
+    tables dropped, the last one or two sentences of the last paragraph, at most n characters."""
+    t = re.sub(r"```.*?```", " ", text or "", flags=re.S)
+    keep = [l.strip() for l in t.splitlines() if l.strip() and not l.strip().startswith(("|", "```")) and not re.fullmatch(r"[-=*_#\s]+", l.strip())]
+    if not keep:
+        return ""
+    line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", keep[-1])
+    line = re.sub(r"^(#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s+)", "", line)
+    line = re.sub(r"[*_`]+", "", line).strip()
+    parts = [x.strip() for x in re.split(r"(?<=[.!?。！？])\s+", line) if x.strip()]
+    out = parts[-1] if parts else line
+    if len(out) < 24 and len(parts) > 1:
+        out = parts[-2] + " " + out
+    return out if len(out) <= n else "…" + out[-(n - 1):]
+
+
 def _short(s: str, n: int = 90) -> str:
     s = " ".join((s or "").split())
     return s if len(s) <= n else s[: n - 1] + "…"
@@ -200,7 +217,7 @@ def analyze_transcript(path: Path) -> dict:
     lines = raw.splitlines()[1:] if st.st_size > TAIL_BYTES else raw.splitlines()
     pending: dict = {}
     err_run = 0
-    last_user = last_text = last_role = model = ""
+    last_user = last_text = last_role = model = last_ts = ""
     for line in lines:
         try:
             e = json.loads(line)
@@ -223,6 +240,7 @@ def analyze_transcript(path: Path) -> dict:
                 last_role = "tool"
             elif role == "assistant" and k == "text" and b.get("text", "").strip():
                 last_text, last_role = b["text"].strip(), "assistant"
+                last_ts = e.get("timestamp") or last_ts
             elif role == "assistant" and k == "thinking":
                 last_role = "thinking"
             elif role == "user" and k == "tool_result":
@@ -243,6 +261,7 @@ def analyze_transcript(path: Path) -> dict:
         "fullText": last_text[-4000:],
         "asks": menus.ends_with_question(last_text) if last_role == "assistant" else False,
         "lastRole": last_role,
+        "lastTs": last_ts,          # when the last reply was written (ISO time), for the speech bubble's key
         "model": model,
         "mtime": st.st_mtime,
     }

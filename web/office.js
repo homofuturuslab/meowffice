@@ -306,7 +306,12 @@ const SEEN_KEY = 'mw.seen';
 let seen = {};
 try { seen = JSON.parse(ls(SEEN_KEY) || '{}') || {}; } catch { seen = {}; }
 if (!seen._base) { seen._base = Date.now() / 1000; ls(SEEN_KEY, JSON.stringify(seen)); }
-function markSeen(id) { seen[id] = Date.now() / 1000; ls(SEEN_KEY, JSON.stringify(seen)); }
+function markSeen(id) {
+  seen[id] = Date.now() / 1000; ls(SEEN_KEY, JSON.stringify(seen));
+  // Opening an agent's chat also closes its speech bubble, on every device (the server keeps the dismissed keys).
+  const a = data?.agents?.find((x) => x.id === id);
+  if (a?.said && !hidden[a.said.key]) dismissKey(a.said.key);
+}
 const seenFloor = (id) => Math.max(seen[id] || 0, data?.demo ? 0 : seen._base);
 function decOf(a) {
   const dc = data?.decisions; if (!dc) return null;
@@ -317,10 +322,26 @@ function need(a) {
   if (dq) { if (dq.length && a.state !== 'sleep') return 'ask'; }
   else { if (a.state === 'permission') return 'ask'; if (a.state === 'idle' && a.asks) return 'ask'; }
   if (a.state !== 'idle') return '';
-  return (a.kind === 'claude' || a.kind === 'agy') && (a.since || 0) > seenFloor(a.id) ? 'report' : '';
+  return a.said && !hidden[a.said.key] ? 'report' : '';   // a new reply nobody has opened or closed yet (decided by the server, so all devices agree)
+}
+// What an agent "says" over its desk: its line in a running meeting, the choices it is waiting on, or the closing
+// sentence of a new reply. {kind: 'meet' | 'ask' | 'rep', text, options?, key?}; ask and rep can be closed (key).
+function talkOf(a) {
+  if (a.state === 'sleep') return null;
+  if (a.say) return { kind: 'meet', text: a.say };
+  const nd = need(a);
+  if (nd === 'ask') {
+    const q = (decOf(a) || [])[0];
+    if (!q) return null;
+    const line = String(q.question || '').split('\n').map((x) => x.trim()).filter(Boolean).pop() || '';
+    return { kind: 'ask', key: q.key, text: line, options: q.options || [] };
+  }
+  if (nd === 'report') return { kind: 'rep', key: a.said.key, text: a.said.text };
+  return null;
 }
 function bubbleHTML(a) {
   const nd = need(a);
+  if (talkOf(a)) return '';                                   // the speech bubble (below) says it in words
   if (nd === 'ask') return '<span class="bubble quest" aria-hidden="true">?</span>';
   if (a.state === 'error') return '<span class="bubble err" aria-hidden="true">✕</span>';
   if (a.state === 'working') return '<span class="bubble" aria-hidden="true"><span class="dots"><i></i><i></i><i></i></span></span>';
@@ -364,10 +385,19 @@ function updateAgentCell(c, a) {
     wn.hidden = !nf; wn.textContent = nf ? `⚠${nf}` : ''; }
   c.el.classList.toggle('perm', need(a) === 'ask');
   c.el.querySelector('.bub').innerHTML = bubbleHTML(a);
-  { // Meeting room (meeting.py): what this attendee said, as a speech bubble over the desk
+  { // Speech bubble over the desk (talkOf): a meeting line, the choices it waits on, or the end of a new reply
+    const tk = talkOf(a), sig = tk ? [tk.kind, tk.key || '', tk.text, (tk.options || []).join('|')].join('\u0001') : '';
     let sb = c.el.querySelector('.sayb');
-    if (a.say) { if (!sb) { sb = document.createElement('span'); sb.className = 'sayb'; sb.setAttribute('aria-hidden', 'true'); sb.append(document.createElement('span')); c.el.append(sb); } if (sb.firstChild.textContent !== a.say) sb.firstChild.textContent = a.say; sb.classList.toggle('wait', a.say === '…'); }
-    else if (sb) sb.remove();
+    if (!tk) { if (sb) sb.remove(); }
+    else if (!sb || sb.dataset.sig !== sig) {
+      if (!sb) { sb = document.createElement('span'); c.el.append(sb); }
+      sb.className = 'sayb ' + tk.kind + (tk.text === '…' ? ' wait' : ''); sb.dataset.sig = sig; sb.setAttribute('aria-hidden', 'true');
+      sb.innerHTML = `<span>${esc(tk.text)}</span>` +
+        (tk.options?.length ? `<span class="opts">${tk.options.slice(0, 4).map((o, i) => `<i>${i + 1} ${esc(o)}</i>`).join('')}</span>` : '') +
+        (tk.key ? `<span class="sx" role="button" title="${esc(t('close'))}">×</span>` : '');
+      // closing it: the key goes to the server, so it stays closed on the phone and the desktop alike
+      sb.querySelector('.sx')?.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); dismissKey(tk.key); });
+    }
     c.el.classList.toggle('meeting', !!a.meeting);
   }
   c.el.querySelector('.nm').textContent = a.name;
@@ -629,6 +659,7 @@ async function dismissKey(key) {
   try { const r = await api('api/dismiss', { key }); if (!r.ok) return false; } catch { return false; }
   if (data?.fails) for (const k of Object.keys(data.fails)) { data.fails[k] = data.fails[k].filter((f) => f.key !== key); if (!data.fails[k].length) delete data.fails[k]; }
   if (data?.decisions) for (const k of Object.keys(data.decisions.bySession)) data.decisions.bySession[k] = data.decisions.bySession[k].filter((q) => q.key !== key);
+  if (data?.agents) for (const a of data.agents) if (a.said?.key === key) a.said = null;
   hidden[key] = Date.now();
   if (data) render(data);
   return true;

@@ -28,7 +28,7 @@ from pathlib import Path
 import menus
 import tmux_io
 from config import AGENT_KINDS, BOT_ROOM, DATA, Config, Ledger, behaviour_of, can_sleep, dig, read_json, sleep_of, wake_of, with_lobby
-from transcripts import _short, analyze_transcript, claude_sessions, note_live, transcript_path
+from transcripts import _short, agy_conversation, agy_items, analyze_transcript, claude_sessions, last_sentence, note_live, transcript_path
 
 EVENTS = DATA / "events.jsonl"
 WORK_SEC = 30          # transcript / screen changed within this → working
@@ -80,6 +80,10 @@ class Collector:
         self.due: list = []       # sessions whose auto-sleep time has come (taken by the server loop)
         self.cfg = cfg
         self.ledger = ledger
+        # Speech bubbles (the last sentence of a new reply) are only made for replies written after this feature first
+        # ran here, so the first start does not put a bubble over every idle agent at once.
+        self.said_base = self._said_base()
+        self._agy_said: dict = {}   # agy session → (idle since, text, stamp)
         self.pane_hash: dict = {}
         self.prev_state: dict = {}
         self.prev_bot: dict = {}
@@ -218,14 +222,73 @@ class Collector:
         dec = None
         if menu and info["state"] == "permission":
             dec = {"key": "p-" + menus.sig(name, menu["question"], *[o["label"] for o in menu["options"]]),
-                   "kind": "prompt", "question": menu["question"][-400:]}
+                   "kind": "prompt", "question": menu["question"][-400:],
+                   "options": [str(o.get("label") or "")[:60] for o in menu["options"]][:6]}   # shown in the bubble over the desk
         elif kind != "shell" and info["state"] == "idle":
             pc = menus.parse_chat(lines, kind == "agy", raw)
             if pc:
                 dec = {"key": "c-" + menus.sig(name, pc["question"]), "kind": "chat", "question": pc["question"][-400:]}
         if dec and dec["key"] not in self.ledger:
             info["decision"] = dec
+        elif not dec and info["state"] == "idle" and kind in ("claude", "agy"):
+            said = self._said(name, kind, info.get("transcript") if kind == "claude" else None, info.get("since") or 0)
+            if said:
+                info["said"] = said
         return info
+
+    # EN: The speech bubble over an idle agent: the closing sentence of its newest reply, with a key the page sends to
+    #     /api/dismiss when you close the bubble or open the chat. The ledger is on the server, so a bubble closed on
+    #     the phone is gone on the desktop too. Claude Code: from its transcript. agy: from its conversation database,
+    #     looked up once each time it becomes idle (the lookup is slow).
+    # KO: 한가한 에이전트 위의 대사 말풍선: 가장 새 답변의 맺음 문장과, 말풍선을 닫거나 대화를 열 때 화면이 /api/dismiss 로
+    #     보내는 키. 닫은 기록이 서버에 있어서 폰에서 닫으면 데스크탑에서도 사라진다. Claude Code 는 대화 기록에서,
+    #     agy 는 대화 DB 에서 읽는다(느려서 한가해질 때마다 한 번만).
+    # JA: 手が空いたエージェントの上のセリフ吹き出し: 最新の返答の結びの一文と、吹き出しを閉じるかチャットを開いたときに画面が
+    #     /api/dismiss に送るキー。閉じた記録はサーバーにあるので、スマホで閉じればデスクトップでも消える。Claude Code は会話記録、
+    #     agy は会話 DB から読む（遅いので手が空くたびに 1 回だけ）。
+    def _said(self, name: str, kind: str, tr: dict | None, since: float) -> dict | None:
+        text = stamp = ""
+        when = since
+        if kind == "claude":
+            if not tr or tr.get("lastRole") != "assistant":
+                return None
+            text, stamp = tr.get("fullText") or "", tr.get("lastTs") or ""
+            try:
+                when = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() if stamp else (tr.get("mtime") or since)
+            except ValueError:
+                when = tr.get("mtime") or since
+        else:
+            hit = self._agy_said.get(name)
+            if not hit or hit[0] != since:
+                text = stamp = ""
+                try:
+                    conv = agy_conversation(name)
+                    last = next((it for it in reversed(agy_items(conv, 30) if conv else []) if it.get("role") == "a" and it.get("kind") == "text"), None)
+                    if last:
+                        text, stamp = last.get("text") or "", str(last.get("ts") or last.get("id") or "")
+                except Exception:      # a locked or half-written database: try again next time it becomes idle
+                    text = ""
+                hit = self._agy_said[name] = (since, text, stamp)
+            _, text, stamp = hit
+        if not text or when <= self.said_base:
+            return None
+        line = last_sentence(text)
+        key = "s-" + menus.sig(name, stamp or text[-200:])
+        return {"key": key, "text": line} if line and key not in self.ledger else None
+
+    @staticmethod
+    def _said_base() -> float:
+        f = DATA / "said_base"
+        try:
+            return float(f.read_text().strip())
+        except (OSError, ValueError):
+            pass
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(str(time.time()))
+        except OSError:
+            pass
+        return time.time()
 
     def _room_ids(self, rooms: list) -> tuple:
         ids = [r["id"] for r in rooms]
@@ -274,6 +337,7 @@ class Collector:
                 "bg": j.get("bg", 0),
                 "asks": bool(j.get("asks")),
                 "lastUser": (j.get("transcript") or {}).get("lastUser", ""),
+                "said": j.get("said"),     # {key, text}: the closing sentence of a new reply, until dismissed
                 # Claude Code Remote Control link, when the session has one.
                 "remote": f"https://claude.ai/code/{cs['bridgeSessionId']}" if cs and cs.get("bridgeSessionId") else "",
                 "guest": name not in roster,

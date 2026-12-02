@@ -1004,3 +1004,11 @@ html.mw-drag-agent #office .room, html.mw-drag-bot #office .room { outline: 2px 
 .mt-tell { display: block; margin: 6px 0 0; font-size: var(--s12); } .mt-pass { font-style: normal; color: var(--text-sub); }
 .boards.linked { cursor: pointer; } .boards.linked:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 #linkpop-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--card-bg); }
+/* Speech bubbles that can be closed: the choices an agent waits on (.ask) and the end of a new reply (.rep) */
+.sayb.ask, .sayb.rep { pointer-events: auto; cursor: pointer; padding-right: 20px; }
+.sayb.ask { background: #ffcf3f; color: #3a1a00; }
+.sayb .opts { display: block; margin-top: 2px; font-size: .92em; }
+.sayb .opts i { display: block; font-style: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sayb .sx { position: absolute; top: 1px; right: 1px; width: 17px; height: 17px; border-radius: 50%; background: #1a1a1a; color: #fff;
+  display: grid; place-items: center; font-size: 12px; line-height: 1; font-weight: 800; }   /* inside the corner: a neighbour's bubble cannot cover it */
+@media (pointer: coarse) { .sayb .sx { width: 20px; height: 20px; } .sayb.ask, .sayb.rep { padding-right: 23px; } }

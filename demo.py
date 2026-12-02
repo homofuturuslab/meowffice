@@ -237,9 +237,22 @@ class Demo:
             for k, p in self.prompts.items():
                 key = "p-" + p["sig"]
                 if self.state.get(k) == "permission" and key not in dismissed:
-                    by[k] = [{"key": key, "kind": "prompt", "question": p["question"]}]
+                    by[k] = [{"key": key, "kind": "prompt", "question": p["question"],
+                              "options": [o["label"] for o in p.get("options") or []][:6]
+                              or [r["label"] for r in p.get("rows") or [] if r.get("kind") == "opt"][:6]}]
             if self.state.get("reporter") == "idle" and "c-reporter" not in dismissed:
                 by["reporter"] = [{"key": "c-reporter", "kind": "chat", "question": "Should I open an issue for it?"}]
+            # speech bubbles: the closing sentence of an idle agent's newest reply, until closed or its chat is opened
+            from transcripts import last_sentence
+            for d in agents:
+                if d["state"] != "idle" or d["kind"] not in ("claude", "agy") or by.get(d["id"]):
+                    continue
+                said = [(i, it) for i, it in enumerate(self.chats.get(d["id"]) or []) if it.get("role") == "a" and it.get("kind") == "text"]
+                if said:
+                    key = f"s-demo-{d['id']}-{said[-1][0]}"
+                    line = last_sentence(said[-1][1].get("text") or "")
+                    if line and key not in dismissed:
+                        d["said"] = {"key": key, "text": line}
             fails = {}
             if "fail:sorter|1" not in dismissed:
                 fails["sorter"] = [{"key": "fail:sorter|1", "t": _ago(1800), "state": "failed", "title": "IMAP login timed out", "note": ""}]
