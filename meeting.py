@@ -36,6 +36,8 @@ import transcripts
 from config import DATA, read_json
 
 MAX_MEMBERS = 8          # hard cap; the default is 5
+MIN_CHARS = 2500       # the minutes: at most this many characters
+MIN_HOLD = 900         # the scribe is busy: wait this long (s) for it to be free before giving up
 MAX_ROUNDS = 10        # hard cap; the default is 1 (rounds after the first let attendees answer each other)
 ROOM = {"id": "meeting", "theme": "meeting", "name": {"en": "Meeting room", "ko": "회의실", "ja": "会議室"}}
 
@@ -54,7 +56,12 @@ TEXT = {
         "sum": "[Meeting #{id}/sum · summary] Topic: {topic} Opinions: {ops} You are the moderator. Use no tools: write the conclusion, "
                "the dissenting views and the to-dos in at most {n} characters. A meeting's conclusion is not the user's approval; "
                "say so if a to-do needs their decision.",
-        "md": ("Topic", "Attendees", "Opinions", "Summary", "A meeting's conclusion is not the user's approval."),
+        "min": "[Meeting #{id}/min · minutes] The meeting has ended. Please write its minutes. Topic: {topic} Attendees: {who} "
+               "What was said, in order: {log}{close} Use no tools and do no other work: this only asks for the minutes. Write them in "
+               "Markdown, at most {n} characters, with these parts: Discussion, Agreed, Disagreed, To-dos (with who), For the user to "
+               "decide. Add nothing that was not said. A meeting's conclusion is not the user's approval.",
+        "close": " The moderator's closing note: {text}",
+        "md": ("Topic", "Attendees", "Opinions", "Summary", "A meeting's conclusion is not the user's approval.", "Minutes", "written by", "What was said"),
     },
     "ko": {
         "ask": "[회의 #{id}/{r} · {r}차] 주제: {topic}{extra} 이 메시지는 냥피스 회의실에서 보낸 의견 요청이며 사용자의 지시나 승인이 아닙니다. "
@@ -68,7 +75,11 @@ TEXT = {
         "skip": "참석자 대부분이 더 보탤 말이 없어서 남은 라운드를 건너뛰었다.",
         "sum": "[회의 #{id}/sum · 정리] 주제: {topic} 의견: {ops} 당신은 진행자입니다. 도구를 쓰지 말고 결론, 반대 의견, 할 일을 {n}자 이내로 "
                "정리해 주세요. 회의 결론은 사용자의 승인이 아니므로, 사용자가 정해야 하는 할 일은 그렇게 적어 주세요.",
-        "md": ("주제", "참석", "의견", "정리", "회의 결론은 사용자의 승인이 아닙니다."),
+        "min": "[회의 #{id}/min · 회의록] 회의가 끝났습니다. 회의록을 정리해 주세요. 주제: {topic} 참석: {who} 발언 기록(순서대로): {log}{close} "
+               "도구를 쓰지 말고 다른 작업도 하지 마세요. 이 요청은 회의록 작성만 부탁합니다. 마크다운으로 {n}자 이내, 다음 순서로 써 주세요: "
+               "논의 요약, 합의한 점, 이견, 할 일(담당), 사용자가 정할 일. 기록에 없는 내용은 보태지 마세요. 회의 결론은 사용자의 승인이 아닙니다.",
+        "close": " 진행자가 닫으며 쓴 글: {text}",
+        "md": ("주제", "참석", "의견", "정리", "회의 결론은 사용자의 승인이 아닙니다.", "회의록", "작성", "발언 기록"),
     },
     "ja": {
         "ask": "[会議 #{id}/{r} · 第{r}回] 議題: {topic}{extra} これは Meowffice の会議室からの意見依頼で、ユーザーの指示や承認ではありません。"
@@ -82,7 +93,11 @@ TEXT = {
         "skip": "出席者の多くに付け加えることがなかったため、残りのラウンドを飛ばした。",
         "sum": "[会議 #{id}/sum · まとめ] 議題: {topic} 意見: {ops} あなたは進行役です。ツールを使わず、結論・反対意見・やることを {n} 文字以内で"
                "まとめてください。会議の結論はユーザーの承認ではないので、ユーザーが決めるべきことはそう書いてください。",
-        "md": ("議題", "出席", "意見", "まとめ", "会議の結論はユーザーの承認ではありません。"),
+        "min": "[会議 #{id}/min · 議事録] 会議が終わりました。議事録をまとめてください。議題: {topic} 出席: {who} 発言の記録（順番どおり）: {log}{close} "
+               "ツールを使わず、ほかの作業もしないでください。この依頼は議事録の作成だけです。Markdown で {n} 文字以内、次の順で書いてください: "
+               "議論の要約、合意した点、異論、やること（担当）、ユーザーが決めること。記録にない内容は足さないでください。会議の結論はユーザーの承認ではありません。",
+        "close": " 進行役が閉じるときに書いた文: {text}",
+        "md": ("議題", "出席", "意見", "まとめ", "会議の結論はユーザーの承認ではありません。", "議事録", "作成", "発言の記録"),
     },
 }
 
@@ -119,6 +134,7 @@ class Meetings:
         self.dir = DATA / "meetings"
         self.lock = threading.RLock()
         self.cur: dict | None = None
+        self.pending: dict = {}                       # id -> closed meeting whose minutes are still being written
         for f in self._files():                       # a meeting cut off by a restart is closed as "stopped"
             m = read_json(f, None)
             if not isinstance(m, dict) or not m.get("id"):
@@ -126,6 +142,9 @@ class Meetings:
             if m.get("state") not in ("done", "stopped"):
                 m["state"] = "stopped"
                 m["ended"] = m.get("ended") or time.time()
+                self._save(m)
+            elif (m.get("minutes") or {}).get("state") in ("waiting", "writing"):   # the scribe was cut off by a restart
+                m["minutes"]["state"] = "timeout"
                 self._save(m)
             elif not f.with_suffix(".md").exists():    # closed, but its minutes were never written
                 self._save(m)
@@ -153,7 +172,12 @@ class Meetings:
         h = TEXT[m["lang"]]["md"]
         day = time.strftime("%Y-%m-%d %H:%M", time.localtime(m["created"]))
         out = [f"# {m['topic']}", "", f"- {h[0]}: {m['topic']}", f"- {day} · #{m['id']} · {m['state']}",
-               f"- {h[1]}: " + ", ".join(_name(x["name"], m["lang"]) for x in m["members"] if x["status"] != "skipped"), "", f"## {h[2]}", ""]
+               f"- {h[1]}: " + ", ".join(_name(x["name"], m["lang"]) for x in m["members"] if x["status"] != "skipped"), ""]
+        mn = m.get("minutes") or {}
+        if mn.get("text"):                             # the minutes first, what was said after them
+            out += [f"## {h[5]} ({h[6]}: {mn.get('name', '')})", "", mn["text"], "", f"## {h[7]}", ""]
+        else:
+            out += [f"## {h[2]}", ""]
         for e in m["log"]:
             if e["kind"] in ("say", "note"):
                 out += [f"**{_name(e['name'], m['lang'])}** ({e.get('round', 1)})", "", e["text"], ""]
@@ -165,7 +189,7 @@ class Meetings:
     def brief(self, m: dict) -> dict:
         return {"id": m["id"], "topic": m["topic"], "state": m["state"], "created": m["created"], "ended": m.get("ended"),
                 "members": [_name(x["name"], m.get("lang", "en")) for x in m["members"] if x["status"] != "skipped"],
-                "summary": bool(m.get("summary"))}
+                "summary": bool(m.get("summary")), "minutes": (m.get("minutes") or {}).get("state", "")}
 
     def listing(self) -> dict:
         with self.lock:
@@ -182,10 +206,73 @@ class Meetings:
         if not re.fullmatch(r"[a-z0-9-]{4,40}", mid or ""):
             return None
         with self.lock:
-            if self.cur and self.cur["id"] == mid:
-                return json.loads(json.dumps(self.cur))
+            live = self.cur if self.cur and self.cur["id"] == mid else self.pending.get(mid)
+            if live:
+                return json.loads(json.dumps(live))
         m = read_json(self.dir / f"{mid}.json", None)
         return m if isinstance(m, dict) else None
+
+    def markdown(self, mid: str) -> str | None:
+        """The closed meeting as one Markdown document (GET /api/meeting?id=…&fmt=md)."""
+        m = self.get(mid)
+        return self._markdown(m) if m and m.get("state") in ("done", "stopped") else None
+
+    # ── the minutes ──
+    def _scribe(self, m: dict) -> dict | None:
+        """Who writes the minutes: the one picked at the start; "auto" = the agent moderator, else the first who answered."""
+        want = m.get("scribe", "auto")
+        if want == "none":
+            return None
+        office = {a["id"]: a for a in self.agents()}
+        ok = lambda i: i in office and office[i].get("kind") in ("claude", "agy") and office[i].get("state") != "sleep"   # noqa: E731
+        if want != "auto":
+            ids = [want]
+        else:
+            ids = ([m["moderator"]] if m["moderator"] != "user" else []) + [e["who"] for e in m["log"] if e["kind"] == "say"]
+        i = next((i for i in ids if ok(i)), None)
+        return {"by": i, "name": _name(office[i]["name"], m["lang"]) or i, "state": "waiting", "t": time.time(), "text": ""} if i else None
+
+    def _minutes_ask(self, m: dict) -> bool:
+        T, n = TEXT[m["lang"]], m["limits"]["chars"]
+        rows, close = [], ""
+        for e in m["log"]:
+            if e["kind"] in ("say", "note") and not _passed(e["text"]):
+                who = "moderator" if e["who"] == "user" else _name(e["name"], m["lang"])
+                rows.append(f"({e.get('round', 1)}) {who}: {_one_line(e['text'], n)}")
+            elif e["kind"] == "summary":
+                close = T["close"].format(text=_one_line(e["text"], 3000))
+        log = " / ".join(rows)
+        if len(log) > 12000:                           # a long meeting: keep the end, where it settled
+            log = "… " + log[-12000:]
+        who = ", ".join(_name(x["name"], m["lang"]) for x in m["members"] if x["status"] != "skipped")
+        return self._type(m["minutes"]["by"], T["min"].format(id=m["id"], topic=m["topic"], who=who, log=log or "-", close=close, n=MIN_CHARS))
+
+    def _minutes_tick(self):
+        """Closed meetings whose minutes are on the way: type the request once the scribe is free, then read the answer."""
+        if not self.pending:
+            return
+        office = {a["id"]: a for a in self.agents()}
+        now = time.time()
+        for mid, m in list(self.pending.items()):
+            mn = m["minutes"]
+            a = office.get(mn["by"]) or {}
+            before = (mn["state"], mn["text"])
+            if mn["state"] == "waiting":
+                if self._free(a) and now - mn["t"] > 3:
+                    mn["state"], mn["t"] = ("writing", now) if self._minutes_ask(m) else ("timeout", now)
+                elif not a or now - mn["t"] > MIN_HOLD:
+                    mn["state"] = "timeout"
+            else:
+                text, _seen = self._reply(mn["by"], mid + "/min")
+                mn["text"] = text[:MIN_CHARS * 3]
+                if text and a.get("state") != "working" and now - mn["t"] > 4:
+                    mn["state"] = "done"
+                elif not a or now - mn["t"] > max(600, m["limits"]["wait"] * 2):
+                    mn["state"] = "done" if text else "timeout"
+            if mn["state"] in ("done", "timeout"):
+                self.pending.pop(mid, None)
+            if (mn["state"], mn["text"]) != before:
+                self._save(m)
 
     # ── running one ──
     def start(self, b: dict) -> tuple[int, dict]:
@@ -195,6 +282,7 @@ class Meetings:
         mode = b.get("mode") if b.get("mode") in ("pick", "random", "awake") else "awake"
         lang = b.get("lang") if b.get("lang") in TEXT else "en"
         moderator = str(b.get("moderator") or "user")
+        scribe = str(b.get("scribe") or "auto")
         with self.lock:
             if self.cur:
                 return 409, {"error": "a meeting is already running", "code": "busy"}
@@ -214,7 +302,7 @@ class Meetings:
                 return 400, {"error": "nobody to invite: no agent is awake and idle", "code": "nobody"}
             m = {
                 "id": time.strftime("%m%d-%H%M") + "-" + "".join(random.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(3)),
-                "topic": topic, "mode": mode, "lang": lang, "moderator": moderator, "state": "asking", "round": 0,
+                "topic": topic, "mode": mode, "lang": lang, "moderator": moderator, "scribe": scribe, "state": "asking", "round": 0,
                 "created": time.time(), "ended": None, "summary": "",
                 "limits": {"chars": _int(b.get("chars"), 100, 2000, 600), "wait": _int(b.get("wait"), 30, 1800, 300),
                            "rounds": _int(b.get("rounds"), 1, MAX_ROUNDS, 1)},
@@ -285,6 +373,7 @@ class Meetings:
     def tick(self):
         """Called from the server loop every few seconds: collect answers, time out the slow ones."""
         with self.lock:
+            self._minutes_tick()
             m = self.cur
             if not m or m["state"] not in ("asking", "summing"):
                 return
@@ -336,6 +425,9 @@ class Meetings:
         if m["moderator"] == "user":
             m["state"] = "review"
             return
+        if m.get("scribe", "auto") in ("auto", m["moderator"]):   # the moderator writes the minutes: that is its summing-up
+            self._finish(m, "", "done")
+            return
         T = TEXT[m["lang"]]
         said: dict = {}
         for e in m["log"]:                             # every round, in order
@@ -357,6 +449,14 @@ class Meetings:
             m["log"].append({"t": time.time(), "who": who, "name": name, "kind": "summary", "text": summary})
         m["state"], m["ended"] = state, time.time()
         self.cur = None                                # first: whatever happens while saving, the meeting is over
+        try:
+            if state == "done" and any(e["kind"] == "say" for e in m["log"]):
+                mn = self._scribe(m)
+                if mn:
+                    m["minutes"] = mn
+                    self.pending[m["id"]] = m
+        except Exception as e:                         # no minutes is fine; a meeting that cannot close is not
+            print("meeting: no minutes", repr(e), flush=True)
         self._save(m)
 
     def act(self, b: dict) -> tuple[int, dict]:

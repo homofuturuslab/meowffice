@@ -541,6 +541,12 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/meetings":
             return self.send(200, app.meet.listing() if app.meet else {"ok": True, "demo": True, "current": None, "past": []})
         if path == "/api/meeting":
+            if arg("fmt") == "md":
+                doc = app.meet.markdown(arg("id")) if app.meet else None
+                if doc is None:
+                    return self.send(404, {"error": "no such meeting"})
+                return self.send(200, body=doc.encode(), ctype="text/markdown; charset=utf-8",
+                                 headers=(("Content-Disposition", f'attachment; filename="meeting-{arg("id")}.md"'),))
             m = app.meet.get(arg("id")) if app.meet else None
             return self.send(200, {"ok": True, "meeting": m}) if m else self.send(404, {"error": "no such meeting"})
         name = arg("tmux")

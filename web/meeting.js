@@ -35,6 +35,11 @@ async function meetCall(body) {
 async function meetLoad() {
   if (!meet) return;
   try { meet.list = await getJSON('api/meetings'); } catch { return; }
+  const p = meet.past;                                 // minutes still being written: keep reading that record
+  if (meet.view === 'past' && p && ['waiting', 'writing'].includes(p.minutes?.state)) {
+    try { const j = await getJSON('api/meeting?id=' + encodeURIComponent(p.id)); if (j.meeting && meet?.past === p) meet.past = j.meeting; } catch { /* next tick */ }
+  }
+  if (!meet) return;
   meetRender();
 }
 function openMeet() {
@@ -57,10 +62,37 @@ $('#meet-back').addEventListener('click', () => { if (meet) { meet.view = 'home'
 
 const mtTime = (s) => new Date(s * 1000).toLocaleString(lang, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const mtWho = (m, e) => (e.who === 'user' ? t('mt_me') : e.who === 'system' ? t('mt_title') : tx(e.name));   // old records may hold a {en, ko, ja} name
+// The record reads like a group chat: each agent's face and a bubble, your own notes on the right.
+const mtFaces = {};
+function mtFace(id) {
+  const a = data?.agents.find((x) => x.id === id), lk = lookOf(a || { id, kind: 'claude' });
+  const key = id + '|' + JSON.stringify(lk).length + '|' + (ls('mw.species') || '') + '|' + artScale;
+  if (mtFaces[id]?.key !== key) { const cv = canvas('', 16, 11); paint(cv, (g) => S.drawHead(g, lk)); mtFaces[id] = { key, url: cv.toDataURL() }; }
+  return mtFaces[id].url;
+}
+const mtBody = (e) => (/^\s*\[PASS\]\s*$/i.test(e.text) ? `<i class="mt-pass">${esc(t('mt_pass'))}</i>` : md(e.text));
+function mtBubble(m, e, i) {
+  if (e.who === 'system') return `<div class="note">${esc(e.text)}</div>`;
+  const tag = e.kind === 'summary' ? `<i class="mt-tag">${esc(t('mt_sum'))}</i>` : e.kind === 'note' ? `<i class="mt-tag">${esc(t('mt_noteTag'))}</i>` : '';
+  if (e.who === 'user') return `<div class="msg u k-${e.kind}"><div class="bub2">${tag}${mtBody(e)}</div></div>`;
+  const first = m.log[i - 1]?.who !== e.who || m.log[i - 1]?.round !== e.round;
+  const round = e.kind === 'say' && m.limits.rounds > 1 && first ? `<i class="mt-r">${e.round}</i>` : '';
+  return `<div class="msg a k-${e.kind}"><img class="av" src="${mtFace(e.who)}" alt=""><div class="mt-col">${first ? `<span class="mt-nm">${esc(mtWho(m, e))}${round}</span>` : ''}<div class="bub2">${tag}${mtBody(e)}</div></div></div>`;
+}
+// The minutes: one document the scribe (an agent) wrote after the meeting closed.
+function mtMinutes(m) {
+  const mn = m.minutes; if (!mn) return '';
+  const busy = mn.state === 'waiting' || mn.state === 'writing';
+  const body = mn.text ? `<div class="mt-doc">${md(mn.text)}</div>` : `<p class="mt-none">${esc(t(busy ? 'mt_minBusy' : 'mt_minNone', { name: mn.name }))}</p>`;
+  return `<section class="mt-min"><h3><span>${esc(t('mt_min'))}</span><small>${esc(t('mt_minBy', { name: mn.name }))}${busy && mn.text ? ' · ' + esc(t('mt_minBusy', { name: mn.name })) : ''}</small></h3>${body}` +
+    `<div class="mt-btns"><a class="mt-dl" href="api/meeting?id=${encodeURIComponent(m.id)}&fmt=md" download="meeting-${esc(m.id)}.md">${esc(t('mt_dl'))}</a></div></section>`;
+}
 function meetLogHTML(m) {
-  const rows = m.log.map((e) => `<div class="mt-line ${e.kind}"><b>${esc(mtWho(m, e))}</b>${e.kind === 'say' && m.limits.rounds > 1 ? `<i class="mt-r">${e.round}</i>` : ''}<div class="mt-text">${/^\s*\[PASS\]\s*$/i.test(e.text) ? `<i class="mt-pass">${esc(t('mt_pass'))}</i>` : md(e.text)}</div></div>`).join('');
+  const rows = m.log.map((e, i) => mtBubble(m, e, i)).join('');
+  const typing = m.members.filter((x) => x.status === 'asked' && !m.log.some((e) => e.who === x.id && e.round === m.round && e.kind === 'say'))
+    .map((x) => `<div class="msg a typing"><img class="av" src="${mtFace(x.id)}" alt=""><div class="mt-col"><span class="mt-nm">${esc(tx(x.name))}</span><div class="bub2"><span class="dots"><i></i><i></i><i></i></span></div></div></div>`).join('');
   const chips = m.members.map((x) => `<span class="mt-chip ${x.status}" title="${esc(x.why || '')}">${esc(tx(x.name))} · ${esc(t('mt_s_' + x.status))}</span>`).join('');
-  return `<p class="mt-topic">${esc(m.topic)}</p><div class="mt-chips">${chips}</div><div class="mt-log">${rows || `<p class="mt-none">${esc(t('mt_waiting'))}</p>`}</div>`;
+  return `<p class="mt-topic">${esc(m.topic)}</p><div class="mt-chips">${chips}</div><div class="mt-log">${rows + typing || `<p class="mt-none">${esc(t('mt_waiting'))}</p>`}</div>`;
 }
 function meetRender() {
   if (!meet || !meet.list) return;
@@ -69,8 +101,8 @@ function meetRender() {
   if (meet.view === 'past' && meet.past) {
     const m = meet.past;
     $('#meet-title').textContent = t('mt_past'); $('#meet-sum').textContent = `${mtTime(m.created)} · ${t('mt_st_' + m.state)}`;
-    const sig = 'p' + m.id; if (sig === meet.sig) return; meet.sig = sig;
-    body.innerHTML = meetLogHTML(m) + `<p class="mt-note">${esc(t('mt_notApproval'))}</p>`;
+    const sig = 'p' + m.id + (m.minutes ? m.minutes.state + m.minutes.text.length : ''); if (sig === meet.sig) return; meet.sig = sig;
+    body.innerHTML = mtMinutes(m) + meetLogHTML(m) + `<p class="mt-note">${esc(t('mt_notApproval'))}</p>`;
     return;
   }
   $('#meet-title').textContent = t('mt_title');
@@ -104,6 +136,8 @@ function meetRender() {
       <div class="mt-pick" hidden>${awake.map((a) => `<label class="${free(a) ? '' : 'busy'}"><input type="checkbox" name="ids" value="${esc(a.id)}"> ${esc(a.name)}${free(a) ? '' : ` <i>${esc(t('mt_busy'))}</i>`}</label>`).join('') || esc(t('mt_nobody'))}</div>
     </fieldset>
     <label class="mt-l">${esc(t('mt_mod'))}<select name="moderator"><option value="user">${esc(t('mt_me'))}</option>${awake.filter(free).map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>
+    <label class="mt-l">${esc(t('mt_scribe'))}<select name="scribe"><option value="auto">${esc(t('mt_scribeAuto'))}</option><option value="none">${esc(t('mt_scribeNone'))}</option>${awake.filter((a) => ['claude', 'agy'].includes(a.kind)).map((a) => `<option value="${esc(a.id)}">${esc(tx(a.name))}</option>`).join('')}</select></label>
+    <p class="mt-note">${esc(t('mt_scribeHint'))}</p>
     <label class="mt-l mt-row">${esc(t('mt_rounds'))} <input type="number" name="rounds" min="1" max="${L.limits.rounds}" value="1"></label>
     <p class="mt-note">${esc(t('mt_roundsHint'))}</p>
     <details class="mt-lim"><summary>${esc(t('mt_limits'))}</summary>
@@ -113,7 +147,7 @@ function meetRender() {
     </details>
     <p class="mt-note">${esc(t('mt_cost'))}</p>
     <div class="mt-btns"><button type="submit" class="go">${esc(t('mt_start'))}</button></div></form>` +
-    `<h3 class="mt-h">${esc(t('mt_past'))}</h3><ul class="mt-past">${L.past.map((m) => `<li><button type="button" data-past="${esc(m.id)}"><time>${esc(mtTime(m.created))}</time><span>${esc(m.topic)}</span><i>${esc(m.members.join(', '))}</i></button></li>`).join('') || `<li class="mt-none">${esc(t('mt_noPast'))}</li>`}</ul>`;
+    `<h3 class="mt-h">${esc(t('mt_past'))}</h3><ul class="mt-past">${L.past.map((m) => `<li><button type="button" data-past="${esc(m.id)}"><time>${esc(mtTime(m.created))}</time><span>${m.minutes === 'done' ? '📄 ' : ''}${esc(m.topic)}</span><i>${esc(m.members.join(', '))}</i></button></li>`).join('') || `<li class="mt-none">${esc(t('mt_noPast'))}</li>`}</ul>`;
 }
 $('#meet-body').addEventListener('change', (e) => {
   if (e.target.name === 'mode') $('#meet-body .mt-pick').hidden = e.target.value !== 'pick';
@@ -123,7 +157,7 @@ $('#meet-body').addEventListener('submit', async (e) => {
   const f = new FormData(e.target), mode = f.get('mode');
   const ids = f.getAll('ids');
   if (mode === 'pick' && !ids.length) { toast(t('mt_pickOne')); return; }
-  const j = await meetCall({ op: 'start', topic: f.get('topic'), mode, ids, n: +f.get('n'), moderator: f.get('moderator'), lang,
+  const j = await meetCall({ op: 'start', topic: f.get('topic'), mode, ids, n: +f.get('n'), moderator: f.get('moderator'), scribe: f.get('scribe'), lang,
     chars: +f.get('chars'), wait: +f.get('wait') * 60, max: +f.get('max'), rounds: +f.get('rounds') });
   if (j?.ok) { meet.sig = ''; await meetLoad(); poll(); }
 });
@@ -139,5 +173,9 @@ $('#meet-body').addEventListener('click', async (e) => {
   if (op === 'stop' && !(await askSure(t('mt_cfStop'), t('mt_stop')))) return;
   if (op === 'round' && !text) { toast(t('mt_needNote')); return; }
   const j = await meetCall({ op, id: cur.id, text, tell: $('#mt-tell') ? $('#mt-tell').checked : true });
-  if (j?.ok) { if ($('#mt-say')) $('#mt-say').value = ''; meet.sig = ''; await meetLoad(); poll(); }
+  if (j?.ok) {
+    if ($('#mt-say')) $('#mt-say').value = '';
+    if (op === 'end') { try { const r = await getJSON('api/meeting?id=' + encodeURIComponent(cur.id)); if (r.meeting && meet) { meet.view = 'past'; meet.past = r.meeting; } } catch { /* the list shows it */ } }
+    meet.sig = ''; await meetLoad(); poll();
+  }
 });

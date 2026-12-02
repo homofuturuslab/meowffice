@@ -4,6 +4,8 @@
 
 - The **!** over a finished agent is now a speech bubble with the closing sentence of its reply, and a waiting agent shows its question and choices. Closing a bubble (or opening the chat) closes it on every device.
 - Meeting room speech bubbles stay within their desk.
+- Meeting records read like a group chat: each agent's face and a bubble, your notes on the right.
+- When a meeting closes, one agent (the agent moderator, or the first to answer) writes the minutes as a Markdown document. It shows above the record and can be saved; pick the writer or turn it off when starting a meeting.
 
 ## v0.1.0 — first public release
 
