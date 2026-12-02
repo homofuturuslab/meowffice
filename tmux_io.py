@@ -104,6 +104,31 @@ def own_session() -> str:
     return _SELF[0]
 
 
+# EN: A failed listing is not an empty office. When tmux is busy, "list-sessions" can time out or fail for a few
+#     seconds; answering "no sessions" then made every agent look asleep and wake up again a moment later. So a
+#     failure reuses the last good listing for up to LIST_HOLD seconds. Only tmux saying there is no server (nothing
+#     is running at all) counts as a real empty list right away.
+# KO: 목록을 못 읽은 것과 빈 사무실은 다르다. tmux 가 바쁘면 "list-sessions" 가 몇 초 동안 시간 초과·실패할 수 있는데,
+#     그때 "세션 없음" 으로 답하면 에이전트 전부가 잠든 것처럼 보였다가 곧 다시 깨어난 것으로 찍혔다. 그래서 실패하면
+#     마지막으로 잘 읽은 목록을 LIST_HOLD 초까지 그대로 쓴다. tmux 가 "서버 없음"(아무것도 안 떠 있음)이라고 답할 때만
+#     바로 진짜 빈 목록으로 본다.
+# JA: 一覧の読み取り失敗と空のオフィスは別物。tmux が忙しいと "list-sessions" が数秒タイムアウト・失敗することがあり、
+#     そこで「セッションなし」と答えると全エージェントが眠ったように見え、すぐまた起きたと記録された。そのため失敗時は
+#     最後に読めた一覧を LIST_HOLD 秒まで使い続ける。tmux が「サーバーなし」（何も動いていない）と答えたときだけ、
+#     すぐに本当の空の一覧として扱う。
+LIST_HOLD = 120
+_LISTED = {"t": 0.0, "out": ""}
+_NO_SERVER = ("no server running", "no such file or directory", "no sessions")
+
+
+def _listing(out: subprocess.CompletedProcess) -> str:
+    now = time.time()
+    if out.returncode == 0 or any(k in (out.stderr or "").lower() for k in _NO_SERVER):
+        _LISTED.update(t=now, out=out.stdout if out.returncode == 0 else "")
+        return _LISTED["out"]
+    return _LISTED["out"] if now - _LISTED["t"] <= LIST_HOLD else ""
+
+
 def sessions(ignore=()) -> list[dict]:
     """Live sessions with the program running in their active pane ("claude", "agy" or "")."""
     me = own_session()
@@ -111,11 +136,10 @@ def sessions(ignore=()) -> list[dict]:
         ignore = set(ignore) | {me}
     out = run("list-sessions", "-F",
               "#{session_name}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_tty}\t#{session_attached}")
-    if out.returncode != 0:
-        return []
+    listing = _listing(out)
     fg = None
     items = []
-    for line in out.stdout.splitlines():
+    for line in listing.splitlines():
         p = line.split("\t")
         if len(p) < 5 or p[0] in ignore:
             continue
