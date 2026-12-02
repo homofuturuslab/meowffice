@@ -589,6 +589,7 @@ Meowffice は MIT ライセンスだにゃ。好きなだけ手を入れて、�
 ## クレジット
 
 - 企画・デザイン：**HomoFuturus** · コードは **Claude Code** と一緒に書きました
+- 作った過程と裏話は Medium（英語）に書きました: [Meowffice: A Pixel-Art Office for Your Claude Code Agents, Now Open Source](https://medium.com/@iamsupcat/meowffice-a-pixel-art-office-for-your-claude-code-agents-now-open-source-ai-agent-lab-30-25f96db8ab2b)
 - フォント：Lee Minseo さんの [Galmuri](https://github.com/quiple/galmuri) — SIL Open Font License 1.1（`web/fonts/OFL.md`）
 - ターミナル：[xterm.js](https://github.com/xtermjs/xterm.js) — MIT
 - ドット絵はすべてコードで描いています（`web/sprites.js`、`web/city.js`）。画像ファイルは使っていません。

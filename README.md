@@ -612,6 +612,7 @@ support would cheer us on, meow. (The sponsor page is being set up.)
 ## Credits
 
 - Idea & design: **HomoFuturus** · Code written with **Claude Code**
+- How it was made, with the story behind it, is on Medium: [Meowffice: A Pixel-Art Office for Your Claude Code Agents, Now Open Source](https://medium.com/@iamsupcat/meowffice-a-pixel-art-office-for-your-claude-code-agents-now-open-source-ai-agent-lab-30-25f96db8ab2b)
 - Fonts: [Galmuri](https://github.com/quiple/galmuri) by Lee Minseo — SIL Open Font License 1.1 (`web/fonts/OFL.md`)
 - Terminal: [xterm.js](https://github.com/xtermjs/xterm.js) — MIT
 - All pixel art is drawn in code (`web/sprites.js`, `web/city.js`); there are no image assets.
