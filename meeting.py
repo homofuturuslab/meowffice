@@ -61,6 +61,7 @@ TEXT = {
                "Markdown, at most {n} characters, with these parts: Discussion, Agreed, Disagreed, To-dos (with who), For the user to "
                "decide. Add nothing that was not said. A meeting's conclusion is not the user's approval.",
         "close": " The moderator's closing note: {text}",
+        "cut": "Another message reached this agent during the meeting; what it wrote after that is left out.",
         "md": ("Topic", "Attendees", "Opinions", "Summary", "A meeting's conclusion is not the user's approval.", "Minutes", "written by", "What was said"),
     },
     "ko": {
@@ -79,6 +80,7 @@ TEXT = {
                "도구를 쓰지 말고 다른 작업도 하지 마세요. 이 요청은 회의록 작성만 부탁합니다. 마크다운으로 {n}자 이내, 다음 순서로 써 주세요: "
                "논의 요약, 합의한 점, 이견, 할 일(담당), 사용자가 정할 일. 기록에 없는 내용은 보태지 마세요. 회의 결론은 사용자의 승인이 아닙니다.",
         "close": " 진행자가 닫으며 쓴 글: {text}",
+        "cut": "회의 중에 이 에이전트에게 다른 메시지가 들어왔습니다. 그 뒤에 쓴 글은 뺐습니다.",
         "md": ("주제", "참석", "의견", "정리", "회의 결론은 사용자의 승인이 아닙니다.", "회의록", "작성", "발언 기록"),
     },
     "ja": {
@@ -97,6 +99,7 @@ TEXT = {
                "ツールを使わず、ほかの作業もしないでください。この依頼は議事録の作成だけです。Markdown で {n} 文字以内、次の順で書いてください: "
                "議論の要約、合意した点、異論、やること（担当）、ユーザーが決めること。記録にない内容は足さないでください。会議の結論はユーザーの承認ではありません。",
         "close": " 進行役が閉じるときに書いた文: {text}",
+        "cut": "会議中にこのエージェントへ別のメッセージが届きました。その後に書いた文は除いています。",
         "md": ("議題", "出席", "意見", "まとめ", "会議の結論はユーザーの承認ではありません。", "議事録", "作成", "発言の記録"),
     },
 }
@@ -177,12 +180,14 @@ class Meetings:
                f"- {h[1]}: " + ", ".join(_name(x["name"], m["lang"]) for x in m["members"] if x["status"] != "skipped"), ""]
         mn = m.get("minutes") or {}
         if mn.get("text"):                             # the minutes first, what was said after them
-            out += [f"## {h[5]} ({h[6]}: {mn.get('name', '')})", "", mn["text"], "", f"## {h[7]}", ""]
+            out += [f"## {h[5]} ({h[6]}: {mn.get('name', '')})", "", mn["text"], ""] + ([f"*{TEXT[m['lang']]['cut']}*", ""] if mn.get("cut") else []) + [f"## {h[7]}", ""]
         else:
             out += [f"## {h[2]}", ""]
         for e in m["log"]:
             if e["kind"] in ("say", "note"):
                 out += [f"**{_name(e['name'], m['lang'])}** ({e.get('round', 1)})", "", e["text"], ""]
+                if e.get("cut"):
+                    out += [f"*{TEXT[m['lang']]['cut']}*", ""]
         if m.get("summary"):
             out += [f"## {h[3]}", "", m["summary"], ""]
         out += [f"> {h[4]}", ""]
@@ -207,6 +212,7 @@ class Meetings:
             m = read_json(f, None)
             if isinstance(m, dict) and m.get("id") and (not cur or m["id"] != cur["id"]):
                 past.append(self.brief(m))
+        past.sort(key=lambda x: x.get("created") or 0, reverse=True)   # newest first (ids of the same minute are not in time order)
         return {"ok": True, "current": cur, "past": past, "room": self.room_id(),
                 "limits": {"members": MAX_MEMBERS, "rounds": MAX_ROUNDS}}
 
@@ -276,8 +282,10 @@ class Meetings:
                 elif not a or now - mn["t"] > MIN_HOLD:
                     mn["state"] = "timeout"
             else:
-                text, _seen = self._reply(mn["by"], mid + "/min")
+                text, _seen, cut = self._reply(mn["by"], mid + "/min")
                 mn["text"] = text[:MIN_CHARS * 3]
+                if cut:
+                    mn["cut"] = True
                 if text and a.get("state") != "working" and now - mn["t"] > 4:
                     mn["state"] = "done"
                 elif not a or now - mn["t"] > max(600, m["limits"]["wait"] * 2):
@@ -363,25 +371,49 @@ class Meetings:
                                    extra=extra + (T["others"].format(ops=others) if others else ""))
             ok = self._type(x["id"], text)
             x["status"], x["askedAt"] = ("asked", time.time()) if ok else ("skipped", 0)
+            x.pop("cut", None)
             if not ok:
                 x["why"] = "could not type"
         if not any(x["status"] == "asked" for x in m["members"]):
             self._after_round(m)
 
-    def _reply(self, name: str, mid: str) -> tuple[str, bool]:
-        """What the agent wrote after the request tagged #<mid> → (text, saw the request)."""
+    def _reply(self, name: str, mid: str) -> tuple[str, bool, bool]:
+        """What the agent wrote in answer to the request tagged #<mid> → (text, saw the request, cut).
+
+        EN: Only the first answer counts. An agent in a meeting still receives other messages (typed prompts, task
+            notifications, messages from other sessions); what it writes for those used to be glued onto its meeting
+            answer. So reading stops where the next input arrived, and `cut` says that happened. If nothing was written
+            before that input (it was read in the middle of the answer), the text after it is taken instead.
+        KO: 첫 답만 발언으로 친다. 회의 중인 에이전트에게도 다른 메시지(친 글, 작업 알림, 다른 세션 메시지)가 들어오는데,
+            예전에는 그 답까지 회의 발언 뒤에 붙었다. 그래서 다음 입력이 들어온 곳에서 읽기를 멈추고, 그랬다는 것을
+            cut 으로 알린다. 그 입력 전에 쓴 글이 없으면(답을 쓰는 도중에 읽힌 경우) 그 뒤의 글을 대신 쓴다.
+        JA: 最初の回答だけを発言とする。会議中のエージェントにもほかのメッセージ（入力した文、作業通知、他セッションの
+            メッセージ）が届くが、以前はその返事まで会議の発言の後ろに付いていた。そこで次の入力が届いた所で読み取りを止め、
+            そうしたことを cut で知らせる。その入力より前に書いた文がなければ（回答の途中で読まれた場合）、後の文を代わりに使う。
+        """
         cs = transcripts.claude_sessions().get(name)
+        breaks = []
         if cs and cs.get("sessionId"):
-            items = transcripts.chat_items(transcripts.transcript_path(cs.get("cwd", ""), cs["sessionId"]), 80)
+            path = transcripts.transcript_path(cs.get("cwd", ""), cs["sessionId"])
+            items = transcripts.chat_items(path, 80)
+            breaks = transcripts.chat_breaks(path)
         else:
             conv = transcripts.agy_conversation(name)
             items = transcripts.agy_items(conv, 80) if conv else []
         tag = f"#{mid} "                               # "#<id>/<round>" or "#<id>/sum": never an earlier round's request
         at = max((i for i, it in enumerate(items) if it.get("role") == "u" and tag in (it.get("text") or "")), default=-1)
         if at < 0:
-            return "", False
-        said = [it["text"].strip() for it in items[at + 1:] if it.get("role") == "a" and it.get("kind") == "text" and (it.get("text") or "").strip()]
-        return "\n\n".join(said), True
+            return "", False, False
+        asked = items[at].get("ts") or ""
+        stops = [b for b in breaks if b > asked] if asked else []
+        own = [it for it in items[at + 1:] if it.get("role") == "a" and it.get("kind") == "text" and (it.get("text") or "").strip()]
+        said = own
+        if stops:
+            said = [it for it in own if (it.get("ts") or "") < stops[0]]
+            if not said:                               # the other message was read first: the answer is what follows it
+                end = stops[1] if len(stops) > 1 else "~"
+                said = [it for it in own if stops[0] <= (it.get("ts") or "") < end]
+        return "\n\n".join(it["text"].strip() for it in said), True, bool(stops)
 
     def tick(self):
         """Called from the server loop every few seconds: collect answers, time out the slow ones."""
@@ -393,7 +425,7 @@ class Meetings:
             office = {a["id"]: a for a in self.agents()}
             now = time.time()
             if m["state"] == "summing":
-                text, seen = self._reply(m["moderator"], m["id"] + "/sum")
+                text, seen, _cut = self._reply(m["moderator"], m["id"] + "/sum")
                 busy = (office.get(m["moderator"]) or {}).get("state") == "working"
                 if text and not busy:
                     self._finish(m, text[:6000], "done")
@@ -406,7 +438,9 @@ class Meetings:
             for x in m["members"]:
                 if x["status"] != "asked":
                     continue
-                text, seen = self._reply(x["id"], f"{m['id']}/{m['round']}")
+                text, seen, cut = self._reply(x["id"], f"{m['id']}/{m['round']}")
+                if cut:
+                    x["cut"] = True
                 a = office.get(x["id"]) or {}
                 if text != x["text"]:
                     x["text"], changed = text[:m["limits"]["chars"] * 3], True
@@ -415,7 +449,8 @@ class Meetings:
                     x["status"] = "done" if text else "timeout"
                     changed = True
                     if text:
-                        m["log"].append({"t": now, "who": x["id"], "name": x["name"], "kind": "say", "text": x["text"], "round": m["round"]})
+                        m["log"].append({"t": now, "who": x["id"], "name": x["name"], "kind": "say", "text": x["text"], "round": m["round"],
+                                         **({"cut": True} if x.get("cut") else {})})
             if not any(x["status"] == "asked" for x in m["members"]):
                 self._after_round(m)
                 changed = True

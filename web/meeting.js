@@ -79,13 +79,13 @@ function mtBubble(m, e, i) {
   if (e.who === 'user') return `<div class="msg u k-${e.kind}"><div class="bub2">${tag}${mtBody(e)}</div></div>`;
   const first = m.log[i - 1]?.who !== e.who || m.log[i - 1]?.round !== e.round;
   const round = e.kind === 'say' && m.limits.rounds > 1 && first ? `<i class="mt-r">${e.round}</i>` : '';
-  return `<div class="msg a k-${e.kind}"><img class="av" src="${mtFace(e.who)}" alt=""><div class="mt-col">${first ? `<span class="mt-nm">${esc(mtWho(m, e))}${round}</span>` : ''}<div class="bub2">${tag}${mtBody(e)}</div></div></div>`;
+  return `<div class="msg a k-${e.kind}"><img class="av" src="${mtFace(e.who)}" alt=""><div class="mt-col">${first ? `<span class="mt-nm">${esc(mtWho(m, e))}${round}</span>` : ''}<div class="bub2">${tag}${mtBody(e)}</div>${e.cut ? `<i class="mt-cut">${esc(t('mt_cut'))}</i>` : ''}</div></div>`;
 }
 // The minutes: one document the scribe (an agent) wrote after the meeting closed.
 function mtMinutes(m) {
   const mn = m.minutes; if (!mn) return '';
   const busy = mn.state === 'waiting' || mn.state === 'writing';
-  const body = mn.text ? `<div class="mt-doc">${md(mn.text)}</div>` : `<p class="mt-none">${esc(t(busy ? 'mt_minBusy' : 'mt_minNone', { name: mn.name }))}</p>`;
+  const body = mn.text ? `<div class="mt-doc">${md(mn.text)}</div>${mn.cut ? `<p class="mt-cut">${esc(t('mt_cut'))}</p>` : ''}` : `<p class="mt-none">${esc(t(busy ? 'mt_minBusy' : 'mt_minNone', { name: mn.name }))}</p>`;
   return `<section class="mt-min"><h3><span>${esc(t('mt_min'))}</span><small>${esc(t('mt_minBy', { name: mn.name }))}${busy && mn.text ? ' · ' + esc(t('mt_minBusy', { name: mn.name })) : ''}</small></h3>${body}` +
     `<div class="mt-btns"><a class="mt-dl" href="api/meeting?id=${encodeURIComponent(m.id)}&fmt=md" download="meeting-${esc(m.id)}.md">${esc(t('mt_dl'))}</a></div></section>`;
 }

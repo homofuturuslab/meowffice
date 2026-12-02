@@ -282,6 +282,20 @@ CHAT_BYTES = 3 * 1024 * 1024   # tool results and images are big; 768 KB held on
 CHAT_MAX = 2000                # most bubbles the popup may ask for (it asks for more as you scroll up)
 _chat_cache: dict = {}
 _chat_waiting: dict = {}
+# EN: Per transcript: the times at which any input reached the agent (a typed prompt, a message read mid-turn, a task
+#     notification, a message from another session), including the ones the chat does not show as bubbles. The meeting
+#     room uses it to stop reading an answer where another message came in (meeting.py _reply).
+# KO: 대화 기록별로, 에이전트에게 입력이 들어온 시각(친 글, 턴 도중 읽은 메시지, 작업 알림, 다른 세션 메시지). 대화창에
+#     말풍선으로 안 보이는 것도 포함한다. 회의실이 다른 메시지가 끼어든 곳에서 답 읽기를 멈추는 데 쓴다(meeting.py _reply).
+# JA: 会話記録ごとに、エージェントへ入力が届いた時刻（入力した文、ターン途中で読んだメッセージ、作業通知、他セッションの
+#     メッセージ）。チャットに吹き出しとして出ないものも含む。会議室が、別のメッセージが割り込んだ所で回答の読み取りを
+#     止めるのに使う（meeting.py _reply）。
+_chat_breaks: dict = {}
+
+
+def chat_breaks(path: Path) -> list:
+    """Times (transcript timestamps, oldest first) of every input in the part chat_items() last read."""
+    return _chat_breaks.get(str(path), [])
 # EN: A multi-line message arrives as a paste, and Claude Code stores it wrapped in <pasted_content id="…">…</pasted_content id="…">.
 #     Only the tags are dropped; the text inside is what the user wrote (otherwise the message looked like injected markup and vanished).
 # KO: 여러 줄 메시지는 붙여넣기로 들어가고, Claude Code 는 그것을 <pasted_content id="…">…</pasted_content id="…"> 로 싸서 기록한다.
@@ -382,6 +396,7 @@ def chat_items(path: Path, limit: int = 150) -> list:
     items: list = []
     tools: dict = {}
     waiting: list = []
+    breaks: list = []
     for line in lines:
         try:
             e = json.loads(line)
@@ -403,6 +418,8 @@ def chat_items(path: Path, limit: int = 150) -> list:
             # Messages sent while Claude was working are stored as queued_command attachments,
             # not user lines; without this they vanish from the chat.
             a = e.get("attachment") or {}
+            if a.get("type") == "queued_command":
+                breaks.append(e.get("timestamp", ""))   # when it was read, not when it was typed
             if a.get("type") == "queued_command" and (a.get("origin") or {}).get("kind") == "human" and isinstance(a.get("prompt"), str):
                 it = _user_item(a["prompt"], e.get("uuid", ""), a.get("timestamp") or e.get("timestamp", ""))
                 if it:
@@ -416,6 +433,8 @@ def chat_items(path: Path, limit: int = 150) -> list:
         if not isinstance(content, list):
             continue
         ts, uid = e.get("timestamp", ""), e.get("uuid", "")
+        if role == "user" and not e.get("isMeta") and not e.get("isCompactSummary") and any(isinstance(b, dict) and b.get("type") == "text" for b in content):
+            breaks.append(ts)
         for n, b in enumerate(content):
             if not isinstance(b, dict):
                 continue
@@ -450,6 +469,7 @@ def chat_items(path: Path, limit: int = 150) -> list:
     if len(_chat_cache) > 16:
         _chat_cache.clear()
     _chat_cache[str(path)] = (st.st_mtime, st.st_size, items, nbytes)
+    _chat_breaks[str(path)] = sorted(b for b in breaks if b)
     _chat_waiting[str(path)] = [{"text": w["text"], "ts": w["ts"]} for w in waiting if w["text"].strip() and not w["text"].lstrip().startswith("<")][-20:]
     return items[-limit:]
 

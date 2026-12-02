@@ -996,6 +996,7 @@ html.mw-drag-agent #office .room, html.mw-drag-bot #office .room { outline: 2px 
 .mt-log .msg.a { align-items: flex-start; } .mt-log .msg img.av { margin: 16px 0 0; }
 .mt-col { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; max-width: 84%; } .mt-col .bub2 { max-width: 100%; }
 .mt-nm { font-size: var(--s12); color: #a9a4c0; padding-left: 4px; }
+.mt-cut { font-size: var(--s12); font-style: normal; color: #d9a441; padding: 0 4px; margin: 2px 0 0; }
 .mt-log .msg.u .bub2 { max-width: 84%; }
 .sysbox .chat-head .chat-x[hidden] { display: none; }
 .mt-log .msg.k-summary .bub2 { outline: 2px solid var(--primary); }
