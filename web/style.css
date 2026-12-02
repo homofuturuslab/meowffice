@@ -963,10 +963,10 @@ html.mw-drag-agent #office .room, html.mw-drag-bot #office .room { outline: 2px 
 .recorder { align-self: flex-end; margin: 0 4px 2px; padding: 0; border: 0; background: none; cursor: pointer; line-height: 0; }
 .recorder canvas.rec { width: calc(18px * var(--px)); height: calc(16px * var(--px)); image-rendering: pixelated; display: block; }
 .recorder:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
-.sayb { position: absolute; left: 50%; bottom: calc(100% - 14px); transform: translateX(-50%); z-index: 6; width: max-content; max-width: calc(62px * var(--px));
+.sayb { position: absolute; left: 50%; bottom: calc(100% - 14px); transform: translateX(-50%); z-index: 6; width: max-content; max-width: calc(100% + 6px);   /* no wider than its desk, so neighbours' bubbles never overlap */
   padding: 4px 6px; background: #fff; color: #1a1a1a; border: 2px solid #1a1a1a; border-radius: 6px; font-size: var(--s12); line-height: 1.35;
   text-align: left; white-space: normal; pointer-events: none; }
-.sayb > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; }
+.sayb > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; overflow-wrap: anywhere; }
 .sayb.wait { letter-spacing: 2px; animation: sayb-wait 1.2s steps(2) infinite; }
 @keyframes sayb-wait { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .sayb.wait { animation: none; } }
