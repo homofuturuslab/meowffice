@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.1 — 2026-12-03
+
 - The **!** over a finished agent is now a speech bubble with the closing sentence of its reply, and a waiting agent shows its question and choices. Closing a bubble (or opening the chat) closes it on every device.
 - Meeting room speech bubbles stay within their desk.
 - Meeting records read like a group chat: each agent's face and a bubble, your notes on the right.
