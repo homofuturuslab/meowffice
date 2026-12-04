@@ -751,7 +751,7 @@ function render(d) {
   loungeSplit(by, d);
   const bots = d.bots;
   const fl = floorsOf(d);
-  const sig = [lang, artScale, d.concierge?.agent || '', d.rooms.map((r) => r.id + ':' + r.theme + ':' + (by[r.id] || []).map((a) => a.id + (a.state === 'sleep' ? 'z' : '')).join(',')).join('|'),
+  const sig = [lang, artScale, d.concierge?.agent || '', d.rooms.map((r) => r.id + ':' + r.theme + ':' + JSON.stringify(r.name ?? '') + ':' + (by[r.id] || []).map((a) => a.id + (a.state === 'sleep' ? 'z' : '')).join(',')).join('|'),
     bots.map((b) => b.id + b.room).join(','), JSON.stringify(d.board || ''), d.sys?.gpu, JSON.stringify(fl), offDuty.map((a) => a.id).join(',')].join('#');
   const office = $('#office');
   // While something is being dragged (arrange.js) the rooms are not rebuilt; the drop re-renders.

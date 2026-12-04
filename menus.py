@@ -19,7 +19,6 @@ import hashlib
 import re
 
 ANSI = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;:?]*[A-Za-z]")
-DIM = re.compile(r"\x1b\[2m(.*?)(?=\x1b\[(?:0|22)?m|$)")
 
 OPT = re.compile(r"^\s*(?:[│|]\s*)?(?P<cur>[❯>›▸])?\s*(?P<n>\d{1,2})[.)]\s+(?P<label>\S.*?)\s*[│|]?\s*$")
 CUR_ONLY = re.compile(r"^\s*(?:[│|]\s*)?(?P<cur>[❯>›▸])\s+(?P<label>\S.*?)\s*[│|]?\s*$")
@@ -55,12 +54,38 @@ def plain(raw: list[str]) -> list[str]:
     return [ANSI.sub("", l) for l in raw]
 
 
+SGR_SPLIT = re.compile(r"(\x1b\[[0-9;:]*m)")
+
+
+def _dim_after(params: str, dim: bool) -> bool:
+    """Dim state after one SGR. Reads every parameter, so combined forms count too: tmux writes ESC[2m, psmux writes
+    ESC[0;2m; the colour arguments of 38/48/58 (…;5;n or …;2;r;g;b) are skipped, so their 2 is not dim."""
+    ps = params.split(";") if params else ["0"]
+    i = 0
+    while i < len(ps):
+        item = ps[i]
+        p = item.split(":")[0] or "0"          # "4:2" (double underline), "38:2::r:g:b" carry their own sub-arguments
+        if p in ("38", "48", "58") and ":" not in item:
+            i += 3 if i + 1 < len(ps) and ps[i + 1] == "5" else 5 if i + 1 < len(ps) and ps[i + 1] == "2" else 1
+            continue
+        if p == "0" or p == "22":
+            dim = False
+        elif p == "2":
+            dim = True
+        i += 1
+    return dim
+
+
 def split_dim(raw_line: str) -> tuple[str, str]:
-    """(normal text, dim text). Claude Code shows a suggested reply dimmed (ESC[2m) in the input box;
+    """(normal text, dim text). Claude Code shows a suggested reply dimmed (SGR 2) in the input box;
     that is not something the user typed."""
-    dim = " ".join(m.group(1) for m in DIM.finditer(raw_line))
-    rest = ANSI.sub("", DIM.sub("", raw_line))
-    return rest, ANSI.sub("", dim).strip()
+    rest, dimmed, dim = [], [], False
+    for part in SGR_SPLIT.split(raw_line):
+        if SGR_SPLIT.fullmatch(part):
+            dim = _dim_after(part[2:-1], dim)
+        elif part:
+            (dimmed if dim else rest).append(ANSI.sub("", part))
+    return "".join(rest), "".join(dimmed).strip()
 
 
 def _clean(s: str) -> str:

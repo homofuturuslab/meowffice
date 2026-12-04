@@ -21,7 +21,21 @@ import threading
 import time
 
 
+# Windows (draft, see docs/WINDOWS.md): there is no tmux, so a tmux-compatible multiplexer is used instead: psmux
+# (native, ConPTY; it speaks the tmux command language and also installs itself as `tmux`). Everything below still
+# talks "tmux"; only finding the program, text encoding, process lookups and a few fallbacks differ.
+WIN = os.name == "nt"
+
+
 def _find_tmux() -> str:
+    if os.environ.get("MEOWFFICE_TMUX"):               # an explicit choice wins (any platform)
+        return os.environ["MEOWFFICE_TMUX"]
+    if WIN:
+        for n in ("psmux", "tmux", "pmux"):
+            p = shutil.which(n)
+            if p:
+                return p
+        return "psmux"
     # Non-login shells (launch agents, IDEs) often lack Homebrew's bin dir on PATH.
     for p in (shutil.which("tmux"), "/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"):
         if p and os.path.exists(p):
@@ -30,11 +44,13 @@ def _find_tmux() -> str:
 
 
 TMUX = _find_tmux()
+# Windows: the console code page is not UTF-8 (cp949, cp932 …) and a console child would flash a window.
+_KW = {"encoding": "utf-8", "errors": "replace", "creationflags": 0x08000000} if WIN else {}
 
 
 def run(*args, timeout: float = 3, stdin: str | None = None) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run([TMUX, *args], capture_output=True, text=True, timeout=timeout, input=stdin)
+        return subprocess.run([TMUX, *args], capture_output=True, text=True, timeout=timeout, input=stdin, **_KW)
     except (OSError, subprocess.TimeoutExpired):
         return subprocess.CompletedProcess([TMUX, *args], 1, "", "")
 
@@ -42,13 +58,37 @@ def run(*args, timeout: float = 3, stdin: str | None = None) -> subprocess.Compl
 def cmd(*args, timeout: float = 3) -> subprocess.CompletedProcess:
     """Run a non-tmux command (ps, vm_stat …) without raising."""
     try:
-        return subprocess.run(list(args), capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(list(args), capture_output=True, text=True, timeout=timeout, **_KW)
     except (OSError, subprocess.TimeoutExpired):
         return subprocess.CompletedProcess(list(args), 1, "", "")
 
 
+# The exact-match target "=NAME:" is tmux syntax. Whether psmux takes it is not confirmed, so on Windows the first
+# listing probes it once (has-session on a session that is known to exist) and falls back to "NAME:" or "NAME".
+_TARGET = ["={}:"]
+_PROBED: list = []
+
+
+def _probe_target(name: str):
+    if not WIN or _PROBED or not name:
+        return
+    _PROBED.append(1)
+    for fmt in ("={}:", "{}:", "{}"):
+        if run("has-session", "-t", fmt.format(name)).returncode == 0:
+            _TARGET[0] = fmt
+            return
+
+
 def target(name: str) -> str:
-    return f"={name}:"
+    return _TARGET[0].format(name)
+
+
+def kill_session(name: str) -> bool:
+    """End a session. psmux 3.4 accepts "=NAME:" for has-session/send-keys but not for kill-session (it reports the
+    session "still present after 5s"), so on Windows the plain name is used here."""
+    if not name:
+        return False
+    return run("kill-session", "-t", name if WIN else target(name), timeout=8).returncode == 0
 
 
 def available() -> bool:
@@ -72,8 +112,9 @@ _LAUNCHERS = {"node", "bun", "deno", "npx", "npm", "python", "python3", "uv", "u
 
 
 def _program_of(argv: list[str]) -> str:
-    names = [os.path.basename(a).lower() for a in argv[:3] if not a.startswith("-")]
-    joined = " ".join(argv)
+    names = [os.path.basename(a.replace("\\", "/")).lower() for a in argv[:3] if not a.startswith("-")]
+    names = [n[:-4] if n.endswith((".exe", ".cmd", ".bat", ".ps1")) else n for n in names]   # Windows: claude.exe, claude.cmd
+    joined = " ".join(argv).replace("\\", "/")
     for key, bins, pkgs in PROGRAMS:
         if any(n in bins for n in names) or any(pk in joined for pk in pkgs):
             return key
@@ -88,6 +129,21 @@ def _foreground_by_tty() -> dict:
         if len(parts) == 3 and "+" in parts[1]:
             found.setdefault(parts[0], []).append(parts[2].split())
     return found
+
+
+def _program_by_pid(pane_pid: str) -> str:
+    """Windows: there is no tty to ask. Look below the pane's shell in the process tree instead: exe names first
+    (fast), then command lines (slow, cached) for CLIs started through node or python."""
+    import winsys
+    for _pid, _pp, exe in winsys.descendants(pane_pid):
+        prog = _program_of([exe])
+        if prog:
+            return prog
+    for _pid, _pp, _exe, line in winsys.descendants(pane_pid, winsys.cmdlines()):
+        prog = _program_of(line.replace('"', " ").split())
+        if prog:
+            return prog
+    return ""
 
 
 _SELF: list = []
@@ -135,7 +191,7 @@ def sessions(ignore=()) -> list[dict]:
     if me:
         ignore = set(ignore) | {me}
     out = run("list-sessions", "-F",
-              "#{session_name}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_tty}\t#{session_attached}")
+              "#{session_name}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_tty}\t#{session_attached}\t#{pane_pid}")
     listing = _listing(out)
     fg = None
     items = []
@@ -144,9 +200,14 @@ def sessions(ignore=()) -> list[dict]:
         if len(p) < 5 or p[0] in ignore:
             continue
         name, command, path, tty, attached = p[:5]
+        _probe_target(name)
         prog = _program_of([command])
         base = os.path.basename(command).lower()
-        if not prog and (base in _LAUNCHERS or base.startswith("python") or re.match(r"^\d+\.\d+", base)):
+        if WIN:
+            base = base[:-4] if base.endswith(".exe") else base
+            if not prog:       # the pane's command is usually the shell (pwsh, cmd): look at what runs under it
+                prog = _program_by_pid(p[5] if len(p) > 5 else "")
+        elif not prog and (base in _LAUNCHERS or base.startswith("python") or re.match(r"^\d+\.\d+", base)):
             if fg is None:
                 fg = _foreground_by_tty()
             for argv in fg.get(tty.replace("/dev/", ""), []):
@@ -179,7 +240,36 @@ def exists(name: str) -> bool:
 def capture_raw(name: str, history: int = 150) -> list[str]:
     """Bottom of the pane with colours (-e) and wrapped lines joined (-J), for parsing."""
     r = run("capture-pane", "-p", "-e", "-J", "-S", f"-{history}", "-t", target(name))
-    return r.stdout.rstrip("\n").splitlines() if r.returncode == 0 else []
+    raw = r.stdout.rstrip("\n").splitlines() if r.returncode == 0 else []
+    tail = "\n".join(raw[-40:])
+    if raw and "❯" in tail and not _COLOURED.search(tail):    # colourless screen with a Claude-style input box
+        return _dim_suggestion(name, raw)
+    return raw
+
+
+_SGR = re.compile(r"\x1b\[[0-9;:?]*[A-Za-z]")
+_COLOURED = re.compile(r"\x1b\[(?!0?m)[0-9;:]*m")      # any SGR other than a plain reset
+
+
+def _dim_suggestion(name: str, raw: list[str]) -> list[str]:
+    """When the program prints no colours or attributes at all (NO_COLOR set, e.g. a session started from a shell
+    that had it), Claude Code's greyed suggestion in an empty input box ("❯ Try …") is not dim and looks typed, and
+    the page would hold every message back. An empty box keeps the cursor right after "❯ ": when it is there, the
+    rest of that row is the suggestion, and it is marked dim here. Only used on screens without any colour code."""
+    r = run("display-message", "-p", "-t", target(name), "#{cursor_x}\t#{cursor_y}")
+    p = r.stdout.strip().split("\t")
+    if r.returncode != 0 or len(p) < 2 or not (p[0].isdigit() and p[1].isdigit()) or int(p[0]) > 2:
+        return raw
+    row = run("capture-pane", "-p", "-t", target(name), "-S", p[1], "-E", p[1]).stdout.rstrip("\n")
+    m = re.match(r"^(❯[\s\xa0]?)(\S.*)$", row.rstrip())
+    if not m:
+        return raw
+    for i in range(len(raw) - 1, max(-1, len(raw) - 40), -1):
+        if _SGR.sub("", raw[i]).rstrip() == row.rstrip():
+            out = list(raw)
+            out[i] = m.group(1) + "\x1b[2m" + m.group(2) + "\x1b[0m"
+            return out
+    return raw
 
 
 def pane_state(name: str) -> dict:
@@ -201,22 +291,37 @@ def pane_pid(name: str) -> str:
 def screen(name: str) -> dict | None:
     """The visible screen as rows of text with SGR colour codes, plus cursor and size.
     While the pane is in copy-mode (scrolled back) it returns the scrolled view instead."""
-    r = run("display-message", "-p", "-t", target(name),
-            "#{pane_width}\t#{pane_height}\t#{cursor_x}\t#{cursor_y}\t#{pane_in_mode}\t#{scroll_position}\t#{cursor_flag}\t#{session_attached}")
-    p = r.stdout.strip().split("\t")
+    fmt = "#{pane_width}\t#{pane_height}\t#{cursor_x}\t#{cursor_y}\t#{pane_in_mode}\t#{scroll_position}\t#{cursor_flag}\t#{session_attached}"
+    args = ["capture-pane", "-p", "-e", "-t", target(name)]
+    body = None
+    if WIN:
+        # One psmux call instead of two (each call costs ~30 ms on Windows): the format line, then the screen.
+        r = run("display-message", "-p", "-t", target(name), fmt, ";", *args)
+        head, _, body = r.stdout.partition("\n")
+    else:
+        r = run("display-message", "-p", "-t", target(name), fmt)
+        head = r.stdout
+    p = head.strip().split("\t")
     if r.returncode != 0 or len(p) < 8 or not p[0].isdigit():
         return None
     cols, rows, cx, cy = int(p[0]), int(p[1]), int(p[2] or 0), int(p[3] or 0)
     in_mode = p[4] == "1"
     pos = int(p[5]) if p[5].isdigit() else 0
-    args = ["capture-pane", "-p", "-e", "-t", target(name)]
-    if in_mode and pos:
-        args += ["-S", str(-pos), "-E", str(rows - 1 - pos)]
-    c = run(*args)
-    if c.returncode != 0:
-        return None
-    lines = c.stdout.split("\n")[:rows]
-    return {"cols": cols, "rows": rows, "cx": cx, "cy": cy, "cursor": p[6] == "1" and not in_mode,
+    if in_mode:
+        _plain_at.pop(name, None)
+    else:
+        _plain_at[name] = time.time()
+    if body is None or (in_mode and pos):   # scrolled back: capture that part of the history instead
+        if in_mode and pos:
+            args += ["-S", str(-pos), "-E", str(rows - 1 - pos)]
+        c = run(*args)
+        if c.returncode != 0:
+            return None
+        body = c.stdout
+    lines = body.split("\n")[:rows]
+    # psmux 3.4 always reports cursor_flag 0, so on Windows the cursor is shown unless the view is scrolled back
+    # (otherwise the terminal view never shows a cursor and looks frozen).
+    return {"cols": cols, "rows": rows, "cx": cx, "cy": cy, "cursor": (p[6] == "1" or WIN) and not in_mode,
             "inMode": in_mode, "attached": p[7] not in ("", "0"), "lines": lines}
 
 
@@ -290,21 +395,67 @@ def send(name: str, data: str, paste: bool = False, keep_mode: bool = False) -> 
     if not data:
         return True
     with _lock(name):
+        if WIN and not keep_mode and not paste:
+            return _type(name, data, leave_mode=True)
         if not keep_mode:
             # In copy-mode, keys would drive copy-mode instead of reaching the program.
             exit_copy_mode(name)
         if paste:
             buf = "meowffice-" + re.sub(r"[^A-Za-z0-9_-]", "_", name)[:40]
             if run("load-buffer", "-b", buf, "-", stdin=data).returncode != 0:
-                return False
-            return run("paste-buffer", "-b", buf, "-d", "-p", "-t", target(name)).returncode == 0
-        ok = True
-        for kind, items in _keys(data):
-            if kind == "lit":
-                ok = run("send-keys", "-t", target(name), "-l", "--", items[0]).returncode == 0 and ok
-            else:
-                ok = run("send-keys", "-t", target(name), *items).returncode == 0 and ok
-        return ok
+                if not WIN or not _load_from_file(buf, data):
+                    return _type(name, data) if WIN else False
+            if run("paste-buffer", "-b", buf, "-d", "-p", "-t", target(name)).returncode == 0:
+                return True
+            return _type(name, data) if WIN else False
+        return _type(name, data)
+
+
+# Windows: when the last screen read (the terminal view reads it every 0.5 s) found the pane out of copy-mode, input
+# skips the copy-mode check, which costs ~50 ms in psmux. Scrolling from the page forgets it.
+_plain_at: dict = {}
+PLAIN_HOLD = 2.0
+
+
+def _type(name: str, data: str, leave_mode: bool = False) -> bool:
+    runs = _keys(data)
+    if leave_mode and time.time() - _plain_at.get(name, 0) < PLAIN_HOLD:
+        leave_mode = False
+    # Windows: one psmux call for the whole input (leave copy-mode first, then each run), as each call costs
+    # ~30-45 ms there. A ";" argument is a command separator, so text ending in ";" goes the slow way.
+    if WIN and not any(kind == "lit" and items[0].endswith(";") for kind, items in runs):
+        argv = ["if-shell", "-F", "-t", target(name), "#{pane_in_mode}", "send-keys -X cancel"] if leave_mode else []
+        for kind, items in runs:
+            argv += ([";"] if argv else []) + ["send-keys", "-t", target(name)] + (["-l", "--", items[0]] if kind == "lit" else items)
+        return run(*argv).returncode == 0 if argv else True
+    if leave_mode:
+        exit_copy_mode(name)
+    ok = True
+    for kind, items in runs:
+        if kind == "lit":
+            ok = run("send-keys", "-t", target(name), "-l", "--", items[0]).returncode == 0 and ok
+        else:
+            ok = run("send-keys", "-t", target(name), *items).returncode == 0 and ok
+    return ok
+
+
+def _load_from_file(buf: str, data: str) -> bool:
+    """Windows fallback when load-buffer cannot read standard input: go through a temporary UTF-8 file."""
+    import tempfile
+    path = ""
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="", suffix=".txt", delete=False) as f:
+            f.write(data)
+            path = f.name
+        return run("load-buffer", "-b", buf, path).returncode == 0
+    except OSError:
+        return False
+    finally:
+        if path:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
 
 def scroll(name: str, pages: int = 0, lines: int = 0, exit_: bool = False) -> bool:
@@ -319,6 +470,7 @@ def scroll(name: str, pages: int = 0, lines: int = 0, exit_: bool = False) -> bo
     else:
         return False
     t = target(name)
+    _plain_at.pop(name, None)
     return run("copy-mode", "-e", "-t", t, ";", "send-keys", "-t", t, "-X", "-N", str(min(n, 500)), what).returncode == 0
 
 

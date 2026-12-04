@@ -24,9 +24,14 @@ HIST = 60          # samples kept (3 minutes), so graphs are full right after a 
 
 MAC = sys.platform == "darwin"
 LINUX = sys.platform.startswith("linux")
+WIN = os.name == "nt"           # draft (docs/WINDOWS.md): CPU and RAM through winsys.py, no GPU
+if WIN:
+    import winsys
 
 
 def _mem_total() -> int:
+    if WIN:
+        return winsys.memory()[0]
     if MAC:
         out = cmd("sysctl", "-n", "hw.memsize").stdout.strip()
         return int(out) if out.isdigit() else 0
@@ -44,6 +49,8 @@ def _mem_total() -> int:
 def _mem_used(total: int) -> float | None:
     """Percent of RAM in use. On macOS this approximates Activity Monitor's "Memory Used"
     (active + wired + compressed)."""
+    if WIN:
+        return winsys.memory()[1]
     if MAC:
         out = cmd("vm_stat").stdout
         m = re.search(r"page size of (\d+) bytes", out)
@@ -82,6 +89,8 @@ _last_stat = None
 
 def _cpu() -> float | None:
     global _last_stat
+    if WIN:
+        return winsys.cpu()
     if LINUX:
         try:
             with open("/proc/stat") as f:
@@ -103,6 +112,8 @@ def _cpu() -> float | None:
 
 def processes() -> list[tuple[int, float, int, str]]:
     """[(pid, %cpu, rss bytes, name)] from `ps -Ao pid,pcpu,rss,comm`."""
+    if WIN:
+        return winsys.processes()
     out = cmd("ps", "-Ao", "pid=,pcpu=,rss=,comm=", timeout=5).stdout
     rows = []
     for line in out.splitlines():

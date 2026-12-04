@@ -28,13 +28,12 @@ switch between the terminal view and the chat view.
 - [Using the office](#using-the-office): [states](#reading-it-at-a-glance), [chat](#talking-to-an-agent), [the building](#the-building), [wake and sleep](#wake-and-sleep), [settings](#settings)
 - [office.json](#officejson) · [Command line](#command-line)
 - [From your phone](#use-it-from-your-phone-tailscale) · [Security](#use-it-from-other-devices--safely) · [Your data](#your-data)
-- [Troubleshooting](#troubleshooting) · [What is tested, reporting bugs](#010-what-is-tested-and-telling-us-about-bugs) · [How it works](#how-it-works) · [Building it together](#building-it-together) · [What may come next](#what-may-come-next) · [Sponsoring](#sponsoring) · [Credits](#credits) · [License](#license)
+- [Troubleshooting](#troubleshooting) · [What is tested, reporting bugs](#what-is-tested-and-telling-us-about-bugs) · [How it works](#how-it-works) · [Building it together](#building-it-together) · [What may come next](#what-may-come-next) · [Sponsoring](#sponsoring) · [Credits](#credits) · [License](#license)
 
 ## Why
 
-I run 20-something agents at once, for blogging, game bots and model tests, each in its own tmux session.
-Switching between windows to see who was working, who was stuck on a permission prompt and who had finished got
-tiring. So I made the office the interface: one glance shows who needs you, and one tap lets you answer.
+Rows of black terminal windows felt bleak, so I turned my agents into cute animals sitting in an office, nya.
+Seeing at a glance who is working, who is resting and who is waiting for me turned out far handier than I expected.
 
 ## Highlights
 
@@ -55,9 +54,8 @@ tiring. So I made the office the interface: one glance shows who needs you, and 
 
 ## Quick start
 
-You need macOS or Linux, **Python 3.9+** and **tmux**.
-On **Windows**, use **WSL2** (Ubuntu): run your agents and `server.py` inside WSL, then open http://127.0.0.1:8765/ in
-your Windows browser. The wall monitors then show the WSL virtual machine, not the whole of Windows.
+You need macOS, Linux or Windows 10/11, **Python 3.9+** and **tmux** (on Windows, **psmux**: see
+[Windows](#windows) below).
 
 ```bash
 git clone https://github.com/homofuturuslab/meowffice.git
@@ -83,6 +81,24 @@ desks.
 | Use it from your phone | `tailscale serve --bg 8765`, then Settings → Phone access |
 
 `--install` keeps the `--port`, `--host` and `--config` options you give it. The log is at `~/.meowffice/server.log`.
+
+### Windows
+
+Meowffice runs on Windows directly through [psmux](https://github.com/psmux/psmux), a tmux-compatible multiplexer
+(it also installs `tmux` as a command). In PowerShell or Windows Terminal:
+
+```powershell
+winget install marlocarlo.psmux     # open a new terminal afterwards
+git clone https://github.com/homofuturuslab/meowffice.git
+cd meowffice
+python tools\wincheck.py            # checks that psmux answers the way Meowffice needs
+python server.py
+```
+
+Start your agents in psmux sessions (`psmux new -s coder`, then `claude` inside it). `python server.py --install` adds
+a script to the Startup folder, `--app` puts a shortcut on the Desktop that opens Meowffice in a window of its own, and
+`python mcp_server.py --install claude` connects your agents. Details and known limits:
+[docs/WINDOWS.md](docs/WINDOWS.md). WSL2 also works: run everything inside WSL and open the page in your Windows browser.
 
 ## What it recognises
 
@@ -548,16 +564,19 @@ Requests from other origins or with unknown Host headers are rejected. Never exp
 | The phone cannot open it | Use the address from Settings → Phone access; both devices must be signed in to the same tailnet. |
 | My agent does not see the tools | Run `python3 mcp_server.py --setup`, compare with that program's MCP list, and restart the program. |
 
-## 0.1.0: what is tested, and telling us about bugs
+## What is tested, and telling us about bugs
 
 This is a first release, meow. It is used every day on one Mac and one iPhone, and less everywhere else.
 
 | | |
 |---|---|
 | Used daily | macOS on Apple silicon, Python 3.9 to 3.15, tmux, Chrome and Safari, iPhone home-screen app; Claude Code and agy sessions |
-| Tried, not used daily | A fresh install on a clean macOS; the demo; `--install`, `--app`, the MCP tools |
+| Tried, not used daily | A fresh install on a clean macOS; the demo; `--install`, `--app`, the MCP tools; Windows 11 with psmux 3.4 (one PC) |
 | Barely tried | Linux, WSL2, Android, Codex and opencode sessions |
 | New and still rough | The [meeting room](#meeting-room) |
+
+Windows support is new. If something does not work there, or you would like it to work differently, please tell us in
+an issue: bug reports and ideas will be taken in gladly, nya.
 
 Found something wrong? Please open an [issue](https://github.com/homofuturuslab/meowffice/issues), meow. English, Korean and
 Japanese are all fine. The form asks what happened, what you expected and where you run it.

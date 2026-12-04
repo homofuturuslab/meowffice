@@ -75,13 +75,14 @@ class QuietHTTPServer(ThreadingHTTPServer):
         self.server_port = port
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
 sys.path.insert(0, HERE)
 
 import demo  # noqa: E402
 import office_edit  # noqa: E402
+import winsys  # noqa: E402
 import remote  # noqa: E402
 import tmux_io  # noqa: E402
 from config import DATA, Config, Ledger, behaviour_of, new_path, sleep_of, wake_of  # noqa: E402
@@ -218,7 +219,7 @@ class App:
         if dry:
             return 200, plan
         if live:
-            tmux_io.run("kill-session", "-t", tmux_io.target(name))
+            tmux_io.kill_session(name)
             if tmux_io.exists(name):
                 return 409, {"error": "the session is still open", "code": "refused"}
             time.sleep(1.0)                    # let the program write its last lines before the files move
@@ -270,8 +271,8 @@ class App:
             if w["tmux"]:
                 ok = tmux_io.start(name, w["cmd"], cwd)
             else:
-                subprocess.Popen(["/bin/sh", "-c", w["cmd"]], cwd=cwd, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                subprocess.Popen(winsys.shell(w["cmd"]), cwd=cwd, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **winsys.popen_kw(detach=True))
                 ok = True
         except OSError as e:
             return 500, {"error": f"could not start ({e})"}
@@ -299,15 +300,15 @@ class App:
         if s["cmd"]:
             cwd = os.path.expanduser(s["cwd"]) if s["cwd"] else os.path.expanduser("~")
             try:
-                r = subprocess.run(["/bin/sh", "-c", s["cmd"]], cwd=cwd if os.path.isdir(cwd) else None,
-                                   stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
-                out = (r.stdout.strip() or r.stderr.strip())[-300:]
+                r = subprocess.run(winsys.shell(s["cmd"]), cwd=cwd if os.path.isdir(cwd) else None,
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=60, **winsys.popen_kw())
+                out = (winsys.text(r.stdout).strip() or winsys.text(r.stderr).strip())[-300:]
             except subprocess.TimeoutExpired:
                 out = "sleep command timed out"
             except OSError as e:
                 return 500, {"error": f"could not run ({e})"}
         else:
-            tmux_io.run("kill-session", "-t", tmux_io.target(name))
+            tmux_io.kill_session(name)
         self._live = (0, set())
         if tmux_io.exists(name):
             return 409, {"error": out or "the session is still open", "code": "refused"}
@@ -701,8 +702,10 @@ def _trash(path: Path) -> str:
         return ""
     stamp = time.strftime("%Y%m%d-%H%M%S")
     home = Path.home()
+    if winsys.WIN and winsys.recycle(path):       # Windows: the Recycle Bin; if refused, ~/.meowffice/trash below
+        return "Recycle Bin"
     xdg = Path(os.environ.get("XDG_DATA_HOME") or (home / ".local" / "share")) / "Trash"
-    spots = [home / ".Trash"] if sys.platform == "darwin" else [xdg / "files"]
+    spots = [home / ".Trash"] if sys.platform == "darwin" else [] if winsys.WIN else [xdg / "files"]
     spots.append(Path(os.environ.get("MEOWFFICE_HOME") or (home / ".meowffice")) / "trash")
     for spot in spots:
         try:
@@ -725,6 +728,12 @@ def _trash(path: Path) -> str:
 
 
 def main():
+    if os.name == "nt":          # Windows consoles are not UTF-8 (cp949, cp932 …): printing "→" or Korean would raise
+        for st in (sys.stdin, sys.stdout, sys.stderr):
+            try:
+                st.reconfigure(encoding="utf-8", errors="replace")
+            except (AttributeError, ValueError):
+                pass
     ap = argparse.ArgumentParser(description="Meowffice: a pixel cat office for your tmux agents")
     ap.add_argument("--version", action="version", version=f"meowffice {VERSION}")
     ap.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1)")
@@ -748,7 +757,8 @@ def main():
     app = App(args)
     H.app = app
     if not app.demo and not tmux_io.available():
-        print("warning: tmux not found — install it, or try --demo", flush=True)
+        print("warning: psmux (tmux for Windows) not found — install it (docs/WINDOWS.md), or try --demo" if winsys.WIN
+              else "warning: tmux not found — install it, or try --demo", flush=True)
     elif not app.demo:
         # The office manager: one empty tmux session to start agents in (config.py MANAGER). Made here once; if you
         # close it, it is not made again until you wake it on the page or restart the server.

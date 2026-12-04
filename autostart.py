@@ -113,8 +113,40 @@ WantedBy=default.target
             return 1
         print(f"Installed: Meowffice now starts when you log in ({unit}).\nOpen {url}  ·  log: {_log()}")
         return 0
-    print(f"--install supports macOS and Linux (this is {system}).")
+    if system == "Windows":
+        # Draft: no admin rights needed. A small script in the user's Startup folder starts the server hidden at
+        # login (pythonw has no console window). It is not restarted if it stops.
+        vbs = _win_startup()
+        vbs.parent.mkdir(parents=True, exist_ok=True)
+        vbs.write_text(_win_vbs(_cmd(args)), encoding="utf-16")
+        subprocess.Popen(["wscript.exe", str(vbs)], cwd=str(HERE))
+        print(f"Installed: Meowffice now starts when you log in ({vbs}).\nOpen {url}  ·  log: {_log()}")
+        return 0
+    print(f"--install supports macOS, Linux and Windows (this is {system}).")
     return 1
+
+
+def _win_startup() -> Path:
+    base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+    return base / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Meowffice.vbs"
+
+
+def _win_pythonw() -> str:
+    w = Path(sys.executable).with_name("pythonw.exe")
+    return str(w) if w.exists() else sys.executable
+
+
+def _win_vbs(argv: list) -> str:
+    """A .vbs that runs argv hidden (window style 0) with the environment Meowffice needs, logging to server.log.
+    VBScript doubles a quote to escape it."""
+    q = lambda a: '""' + str(a) + '""'
+    line = " ".join(q(a) for a in [_win_pythonw(), "-X", "utf8", *argv[1:]])
+    envs = "".join(f'sh.Environment("Process")("{k}") = "{str(v).replace(chr(34), "")}"\r\n'
+                   for k, v in _env().items() if k != "PATH")
+    return ("' Made by `python server.py --install` (Meowffice). Delete this file, or run --uninstall, to undo.\r\n"
+            'Set sh = CreateObject("WScript.Shell")\r\n' + envs +
+            f'sh.CurrentDirectory = "{HERE}"\r\n'
+            f'sh.Run "cmd /s /c ""{line} >> {q(_log())} 2>&1""", 0, False\r\n')
 
 
 def uninstall() -> int:
@@ -133,7 +165,14 @@ def uninstall() -> int:
         unit.unlink(missing_ok=True)
         print("Removed: Meowffice no longer starts at login." if existed else "Nothing to remove.")
         return 0
-    print(f"--uninstall supports macOS and Linux (this is {system}).")
+    if system == "Windows":
+        vbs = _win_startup()
+        existed = vbs.exists()
+        vbs.unlink(missing_ok=True)
+        print("Removed: Meowffice no longer starts at login (a server that is running now keeps running until you log out "
+              "or end it in Task Manager)." if existed else "Nothing to remove.")
+        return 0
+    print(f"--uninstall supports macOS, Linux and Windows (this is {system}).")
     return 1
 
 
@@ -170,11 +209,17 @@ def open_office(args) -> int:
             subprocess.run(["systemctl", "--user", "start", "meowffice.service"], capture_output=True)
         else:
             env = dict(os.environ)
-            env["PATH"] = PATHS + ":" + env.get("PATH", "")
+            # The server started here runs on its own, outside any tmux session: if `--open` was typed inside one,
+            # it must not take that session for its own (own_session() hides it, so that agent would vanish).
+            env.pop("TMUX", None)
+            env.pop("TMUX_PANE", None)
+            if os.name != "nt":
+                env["PATH"] = PATHS + ":" + env.get("PATH", "")
             env["PYTHONUNBUFFERED"] = "1"
+            cmd = [_win_pythonw(), "-X", "utf8", *_cmd(args)[1:]] if os.name == "nt" else _cmd(args)
             with open(_log(), "ab") as log:
-                subprocess.Popen(_cmd(args), cwd=str(HERE), env=env, stdin=subprocess.DEVNULL, stdout=log,
-                                 stderr=log, start_new_session=True)
+                subprocess.Popen(cmd, cwd=str(HERE), env=env, stdin=subprocess.DEVNULL, stdout=log,
+                                 stderr=log, **_detach())
         for _ in range(40):
             if _up(args):
                 break
@@ -189,6 +234,12 @@ def open_office(args) -> int:
     return 0
 
 
+def _detach() -> dict:
+    return {"creationflags": 0x08000000 | 0x00000200} if os.name == "nt" else {"start_new_session": True}
+
+
+WIN_BROWSERS = (r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe",
+                r"BraveSoftware\Brave-Browser\Application\brave.exe")
 MAC_BROWSERS = ("Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium")
 LINUX_BROWSERS = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser")
 
@@ -206,13 +257,16 @@ def _window(url: str) -> bool:
                     break
             if exe:
                 break
+    elif platform.system() == "Windows":
+        roots = [os.environ.get(k) for k in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
+        exe = next((str(Path(r) / b) for b in WIN_BROWSERS for r in roots if r and (Path(r) / b).exists()), None)
     else:
         exe = next((w for w in map(shutil.which, LINUX_BROWSERS) if w), None)
     if not exe:
         return False
     try:
         subprocess.Popen([exe, f"--app={url}"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
+                         stderr=subprocess.DEVNULL, **_detach())
         return True
     except OSError:
         return False
@@ -236,6 +290,70 @@ def _icns(dest: Path) -> bool:
                                capture_output=True)
         return subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(dest)],
                               capture_output=True).returncode == 0
+
+
+def _win_desktop() -> Path:
+    """The user's real Desktop folder (it may have been moved, e.g. into OneDrive)."""
+    try:
+        import ctypes
+        import uuid
+        from ctypes import wintypes
+        guid = (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID("{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}").bytes_le)
+        p = ctypes.c_wchar_p()
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(p)) == 0:
+            try:
+                return Path(p.value)
+            finally:
+                ctypes.windll.ole32.CoTaskMemFree(p)
+    except (OSError, AttributeError, ValueError):
+        pass
+    return Path.home() / "Desktop"
+
+
+def _win_ico() -> Path | None:
+    """~/.meowffice/Meowffice.ico built from the PNG icons (an .ico may hold PNG images as they are)."""
+    srcs = [HERE / "web" / "icons" / n for n in ("favicon-32.png", "icon-192.png")]
+    srcs = [s for s in srcs if s.exists()]
+    if not srcs:
+        return None
+    import struct
+    imgs = []
+    for s in srcs:
+        b = s.read_bytes()
+        w, h = struct.unpack(">II", b[16:24])                   # PNG IHDR width/height
+        imgs.append((w, h, b))
+    head = struct.pack("<HHH", 0, 1, len(imgs))
+    off, dirs, body = 6 + 16 * len(imgs), b"", b""
+    for w, h, b in imgs:
+        dirs += struct.pack("<BBBBHHII", w if w < 256 else 0, h if h < 256 else 0, 0, 0, 1, 32, len(b), off + len(body))
+        body += b
+    dest = _log().parent / "Meowffice.ico"
+    try:
+        dest.write_bytes(head + dirs + body)
+        return dest
+    except OSError:
+        return None
+
+
+def _win_shortcut(lnk: Path, target: str, argv: list, cwd: Path, icon: Path | None) -> str:
+    """Make a .lnk with Windows' own WScript.Shell (through a throwaway VBScript run by cscript; no PowerShell).
+    Returns "" on success, else the error text."""
+    def vb(s) -> str:                                             # a VBScript string literal
+        return '"' + str(s).replace('"', '""') + '"'
+    args = subprocess.list2cmdline([str(a) for a in argv])
+    script = ("Set s = CreateObject(\"WScript.Shell\").CreateShortcut(" + vb(lnk) + ")\r\n"
+              "s.TargetPath = " + vb(target) + "\r\n"
+              "s.Arguments = " + vb(args) + "\r\n"
+              "s.WorkingDirectory = " + vb(cwd) + "\r\n"
+              "s.Description = \"Meowffice\"\r\n"
+              + ("s.IconLocation = " + vb(f"{icon},0") + "\r\n" if icon else "") +
+              "s.Save\r\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / "mkshortcut.vbs"
+        f.write_text(script, encoding="utf-16")
+        r = subprocess.run(["cscript.exe", "//nologo", str(f)], capture_output=True, text=True,
+                           creationflags=0x08000000)
+    return "" if r.returncode == 0 and lnk.exists() else (r.stderr.strip() or r.stdout.strip() or "cscript failed")
 
 
 def make_app(args) -> int:
@@ -293,5 +411,24 @@ Categories=Development;
         entry.chmod(0o755)
         print(f"Made {entry}\nIt starts Meowffice and opens {_url(args)}.")
         return 0
-    print(f"--app supports macOS and Linux (this is {system}).")
+    if system == "Windows":
+        # A real shortcut (Meowffice.lnk) with the cat icon on the Desktop (or FOLDER). It runs `server.py --open`
+        # with pythonw (no console window), which opens the office in a browser --app window of its own.
+        folder = Path(args.app).expanduser() if args.app else _win_desktop()
+        folder.mkdir(parents=True, exist_ok=True)
+        lnk = folder / "Meowffice.lnk"
+        ico = _win_ico()
+        err = _win_shortcut(lnk, _win_pythonw(), ["-X", "utf8", *run[1:]], HERE, ico)
+        if err:
+            print(f"Could not make {lnk}: {err}")
+            return 1
+        old = folder / "Meowffice.vbs"                            # the earlier draft made a .vbs here
+        try:
+            if old.exists() and "Meowffice" in old.read_text(encoding="utf-16"):
+                old.unlink()
+        except (OSError, UnicodeError):
+            pass
+        print(f"Made {lnk}\nDouble-click it to start Meowffice and open {_url(args)} in its own window.")
+        return 0
+    print(f"--app supports macOS, Linux and Windows (this is {system}).")
     return 1

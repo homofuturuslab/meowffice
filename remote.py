@@ -21,7 +21,10 @@ import time
 
 CACHE_S = 10.0
 TIMEOUT_S = 3.0
-CANDIDATES = ("/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale")
+CANDIDATES = ("/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale",
+              # Windows: the installer does not always put tailscale.exe on PATH for already-running programs
+              *(os.path.join(os.environ[k], "Tailscale", "tailscale.exe") for k in ("ProgramFiles", "ProgramFiles(x86)")
+                if os.environ.get(k)))
 LOOPBACK = ("127.0.0.1", "localhost", "[::1]", "::1")
 
 _lock = threading.Lock()
@@ -42,8 +45,9 @@ def _run_json(cli: str, *args) -> dict | None:
     try:
         # The macOS app's binary starts its GUI instead of the CLI when TERM is unset (as under launchd), and then
         # prints nothing useful; any TERM makes it behave as the command line tool.
-        r = subprocess.run([cli, *args], capture_output=True, text=True, timeout=TIMEOUT_S,
-                           env={**os.environ, "TERM": os.environ.get("TERM") or "dumb"})
+        r = subprocess.run([cli, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=TIMEOUT_S, env={**os.environ, "TERM": os.environ.get("TERM") or "dumb"},
+                           **({"creationflags": 0x08000000} if os.name == "nt" else {}))   # no console window
     except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:

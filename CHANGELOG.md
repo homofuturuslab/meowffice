@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.2.0 — 2026-12-04
+
+- **Windows:** Meowffice now runs on Windows 10/11 directly, through [psmux](https://github.com/psmux/psmux) (a tmux-compatible multiplexer; `winget install marlocarlo.psmux`). Processes, CPU/RAM, the Recycle Bin, `--install` (Startup folder), `--app` (desktop shortcut) and the MCP setup use Windows' own ways; macOS and Linux are unchanged. `python tools\wincheck.py` checks psmux; see [docs/WINDOWS.md](docs/WINDOWS.md). WSL2 still works too.
+- Typing in the terminal view shows up sooner: keys typed while an earlier one is on its way go together, and the screen is read as soon as they arrive.
+- The greyed suggestion in Claude Code's empty input box is recognised in every colour-code form, so the page no longer mistakes it for typed text.
+- `mcp_server.py --install` registers the full path of the Python that ran it on Windows, where `python3` is often only a Store shortcut.
+- Fixed: renaming a room saved the new name, but the name plate kept the old one until something else in the office changed.
+
 ## v0.1.1 — 2026-12-03
 
 - The **!** over a finished agent is now a speech bubble with the closing sentence of its reply, and a waiting agent shows its question and choices. Closing a bubble (or opening the chat) closes it on every device.

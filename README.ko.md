@@ -27,13 +27,12 @@ tmux 세션은 무엇이든 동물로 나타납니다. 누르면 그 세션의 �
 - [사무실 쓰는 법](#사무실-쓰는-법): [상태](#한눈에-읽기), [대화](#에이전트와-대화하기), [건물](#건물), [깨우기와 재우기](#깨우기와-재우기), [설정](#설정)
 - [office.json](#officejson) · [명령줄](#명령줄)
 - [폰에서 보기](#폰에서-보기-tailscale) · [보안](#다른-기기에서-안전하게-쓰기) · [개인 정보와 데이터](#개인-정보와-데이터)
-- [문제 해결](#문제-해결) · [확인된 범위와 버그 제보](#010-확인된-범위와-버그-제보) · [동작 방식](#동작-방식) · [함께 만들기](#함께-만들기) · [앞으로](#앞으로) · [후원](#후원) · [만든 사람과 감사의 말](#만든-사람과-감사의-말) · [라이선스](#라이선스)
+- [문제 해결](#문제-해결) · [확인된 범위와 버그 제보](#확인된-범위와-버그-제보) · [동작 방식](#동작-방식) · [함께 만들기](#함께-만들기) · [앞으로](#앞으로) · [후원](#후원) · [만든 사람과 감사의 말](#만든-사람과-감사의-말) · [라이선스](#라이선스)
 
 ## 만든 이유
 
-저는 블로그, 게임 봇, 모델 시험 같은 일로 에이전트를 스무 개 넘게 동시에 돌립니다. 에이전트마다 tmux 세션이 하나씩입니다.
-누가 일하고 있는지, 누가 승인 창에서 멈춰 있는지, 누가 일을 끝냈는지 확인하려고 창을 일일이 넘겨 보는 일이 번거로웠습니다.
-그래서 사무실 그림을 화면으로 삼았습니다. 누가 저를 기다리는지 한눈에 알 수 있고, 한 번 누르면 바로 답할 수 있습니다.
+까만 터미널 창만 줄줄이 띄워 놓고 일하는 게 너무 삭막했다냥. 그래서 에이전트들을 귀여운 동물로 바꿔 사무실에 앉혀 봤다냥.
+누가 일하고, 누가 쉬고, 누가 나를 기다리는지 한눈에 보여서 생각보다 훨씬 편해졌다냥.
 
 ## 특징
 
@@ -53,9 +52,8 @@ tmux 세션은 무엇이든 동물로 나타납니다. 누르면 그 세션의 �
 
 ## 바로 써 보기
 
-macOS 또는 Linux, **Python 3.9 이상**, **tmux** 가 필요합니다.
-**Windows** 에서는 **WSL2**(Ubuntu)를 사용합니다. 에이전트와 `server.py` 를 WSL 안에서 실행하고, Windows 브라우저에서
-http://127.0.0.1:8765/ 를 열면 됩니다. 이때 벽 모니터에는 Windows 전체가 아니라 WSL 가상 머신의 수치가 표시됩니다.
+macOS, Linux 또는 Windows 10/11, **Python 3.9 이상**, **tmux**(Windows 에서는 **psmux**, 아래 [Windows](#windows) 참고)가
+필요합니다.
 
 ```bash
 git clone https://github.com/homofuturuslab/meowffice.git
@@ -80,6 +78,24 @@ python3 server.py             # 내 tmux 세션을 읽음
 | 폰에서 쓰기 | `tailscale serve --bg 8765` 실행 후 설정 → 폰에서 보기 |
 
 `--install` 은 함께 지정한 `--port`, `--host`, `--config` 값을 기억합니다. 로그는 `~/.meowffice/server.log` 에 남습니다.
+
+### Windows
+
+Windows 에서는 tmux 호환 프로그램인 [psmux](https://github.com/psmux/psmux) 로 바로 실행됩니다(`tmux` 명령도 함께
+생깁니다). PowerShell 이나 Windows 터미널에서:
+
+```powershell
+winget install marlocarlo.psmux     # 설치 뒤 터미널을 새로 연다
+git clone https://github.com/homofuturuslab/meowffice.git
+cd meowffice
+python tools\wincheck.py            # psmux 가 냥피스에 필요한 대로 답하는지 확인
+python server.py
+```
+
+에이전트는 psmux 세션 안에서 실행합니다(`psmux new -s coder` 로 세션을 만들고 그 안에서 `claude`). `python server.py --install`
+은 시작프로그램 폴더에 스크립트를, `--app` 은 냥피스를 독립 창으로 여는 바탕화면 바로가기를 만들고,
+`python mcp_server.py --install claude` 는 에이전트를 연결합니다. 자세한 내용과 알려진 한계는
+[docs/WINDOWS.md](docs/WINDOWS.md) 에 있습니다. WSL2 로도 쓸 수 있습니다. WSL 안에서 모두 실행하고 Windows 브라우저로 열면 됩니다.
 
 ## 알아보는 프로그램
 
@@ -536,16 +552,18 @@ MEOWFFICE_TOKEN=길고-어려운-비밀 python3 server.py --host 0.0.0.0
 | 폰에서 열리지 않음 | 설정 → 폰에서 보기의 주소를 씁니다. 두 기기가 같은 tailnet 에 로그인돼 있어야 합니다. |
 | 에이전트가 도구를 찾지 못함 | `python3 mcp_server.py --setup` 을 실행해 그 프로그램의 MCP 목록과 비교하고, 프로그램을 다시 켭니다. |
 
-## 0.1.0: 확인된 범위와 버그 제보
+## 확인된 범위와 버그 제보
 
 첫 버전이다냥. 맥 한 대와 아이폰 한 대에서 매일 쓰고 있고, 그 밖의 환경은 덜 써 봤습니다.
 
 | | |
 |---|---|
 | 매일 쓰는 환경 | Apple 실리콘 macOS, Python 3.9~3.15, tmux, Chrome 과 Safari, 아이폰 홈 화면 앱, Claude Code 와 agy 세션 |
-| 해 봤지만 매일 쓰지는 않는 것 | 깨끗한 macOS 에 새로 설치하기, 데모, `--install`, `--app`, MCP 도구 |
+| 해 봤지만 매일 쓰지는 않는 것 | 깨끗한 macOS 에 새로 설치하기, 데모, `--install`, `--app`, MCP 도구, Windows 11 과 psmux 3.4(PC 한 대) |
 | 거의 못 해 본 것 | Linux, WSL2, 안드로이드, Codex 와 opencode 세션 |
 | 새로 들어와 아직 거친 것 | [회의실](#회의실) |
+
+윈도우 지원은 이번에 새로 들어왔다냥. 써 보고 안 되는 것이나 바라는 점을 이슈로 알려 주면 적극 반영하겠다냥.
 
 이상한 점을 찾았다면 [이슈](https://github.com/homofuturuslab/meowffice/issues)로 알려 달라냥. 한국어, 영어, 일본어 모두 된다냥.
 양식에서 무슨 일이 있었는지, 무엇을 기대했는지, 어디서 실행했는지를 묻습니다.

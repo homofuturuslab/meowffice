@@ -25,6 +25,9 @@ TAIL_BYTES = 64 * 1024
 
 
 def _alive(pid) -> bool:
+    if os.name == "nt":         # os.kill(pid, 0) would terminate the process on Windows
+        import winsys
+        return winsys.alive(pid)
     try:
         os.kill(int(pid), 0)
         return True
@@ -614,6 +617,13 @@ def agy_conversation(tmux: str) -> str | None:
     without one (a new conversation), the conversations/<id>.db file it has open (there is none until its first message)."""
     pid = tmux_io.pane_pid(tmux)
     if not pid:
+        return None
+    if os.name == "nt":         # no ps or lsof: only an agy started with --conversation <id> can be matched (draft)
+        import winsys
+        for _pid, _pp, _exe, line in winsys.descendants(pid, winsys.cmdlines()):
+            m = re.search(r"--conversation[= ]([0-9a-f-]{36})", line)
+            if m:
+                return m.group(1)
         return None
     kids = []
     for line in tmux_io.cmd("ps", "-axo", "pid=,ppid=,command=").stdout.splitlines():

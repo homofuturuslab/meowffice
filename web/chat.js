@@ -45,14 +45,27 @@ async function loadXterm() {
 const termFont = () => document.fonts.load('12px GalmuriMono11').catch(() => {});
 // Inputs are chained so keys arrive in the order they were pressed.
 let sendChain = Promise.resolve();
+// Keys typed while an earlier request is still on its way join one waiting request (same order), so fast typing does
+// not queue one round trip per key (each costs ~0.1 s with psmux on Windows). The screen is read again as soon as
+// the input has arrived, and once more 120 ms later (tmux on macOS answers in a few ms, before the program redraws).
+// Only the last request in the chain can take more keys: anything else queued after it (a paste, a wheel report,
+// a post()) ends the merging, so keys never overtake it.
+let inputWaiting = null;
 function chatSend(msg) {
   const c = chat; if (!c) return;
-  const body = { tmux: c.id, data: msg.data, paste: msg.type === 'paste', keepMode: !!msg.keepMode };
-  sendChain = sendChain.then(() => api('api/input', body)).then((r) => { if (chat === c) connState(r.ok); }).catch(() => { if (chat === c) connState(false); });
-  if (termVisible()) { if (c.gaveWay) chatFit(); setTimeout(() => pollScreen(true), 120); }
+  if (termVisible() && c.gaveWay) chatFit();
+  const plain = msg.type !== 'paste' && !msg.keepMode;
+  if (plain && inputWaiting && inputWaiting.c === c) { inputWaiting.data += msg.data; return inputWaiting.done; }
+  const job = { c, data: msg.data };
+  inputWaiting = plain ? job : null;
+  job.done = sendChain = sendChain.then(() => {
+    if (inputWaiting === job) inputWaiting = null;   // from here on, new keys start the next request
+    return api('api/input', { tmux: c.id, data: job.data, paste: msg.type === 'paste', keepMode: !!msg.keepMode });
+  }).then((r) => { if (chat === c) { connState(r.ok); if (termVisible()) { pollScreen(true); setTimeout(() => pollScreen(true), 120); } } })
+    .catch(() => { if (chat === c) connState(false); });
   return sendChain;
 }
-const post = (path, body) => { sendChain = sendChain.then(() => api(path, body)).catch(() => {}); return sendChain; };
+const post = (path, body) => { inputWaiting = null; sendChain = sendChain.then(() => api(path, body)).catch(() => {}); return sendChain; };
 function connState(ok) {
   const c = chat; if (!c) return;
   c.fails = ok ? 0 : (c.fails || 0) + 1;

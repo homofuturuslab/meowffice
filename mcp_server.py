@@ -309,7 +309,7 @@ def handle(m: dict):
     if method == "initialize":
         return _reply(id_, {"protocolVersion": (m.get("params") or {}).get("protocolVersion") or PROTOCOL,
                             "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "meowffice", "version": "0.1.1"},
+                            "serverInfo": {"name": "meowffice", "version": "0.2.0"},
                             "instructions": INSTRUCTIONS})
     if method == "ping":
         return _reply(id_, {})
@@ -359,13 +359,27 @@ user to run `python3 {mcp} --install <their harness>` and restart the harness.
 
 
 def _q(v: str) -> str:
+    if os.name == "nt":            # cmd.exe / PowerShell: double quotes, no POSIX single quotes
+        import subprocess
+        return subprocess.list2cmdline([v])
     import shlex
     return shlex.quote(v)
 
 
+def _python() -> str:
+    """The interpreter to register. On Windows `python3` is often only the Microsoft Store stub (WindowsApps), which
+    starts nothing, so the full path of this Python is used there (python.exe, never pythonw.exe: MCP talks over stdio)."""
+    if os.name != "nt":
+        return "python3"
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe" and (exe.parent / "python.exe").exists():
+        exe = exe.parent / "python.exe"
+    return str(exe)
+
+
 def setup(harness: str, url: str = "") -> dict:
     """The command that registers this MCP server with a harness, and where its skill lives."""
-    me, py = str(HERE / "mcp_server.py"), "python3"
+    me, py = str(HERE / "mcp_server.py"), _python()
     env = f"MEOWFFICE_URL={url}" if url and url.rstrip("/") != "http://127.0.0.1:8765" else ""
     home = Path.home()
     if harness == "claude":
@@ -383,7 +397,7 @@ def setup(harness: str, url: str = "") -> dict:
     else:
         raise ToolError(f"harness must be one of {list(HARNESSES)}")
     return {"harness": harness, "argv": argv, "command": " ".join(_q(a) for a in argv), "skill_dir": str(skill), "note": note,
-            "install": f"python3 {_q(me)} --install {harness}" + (f" --url {_q(url)}" if env else "")}
+            "install": f"{_q(py)} {_q(me)} --install {harness}" + (f" --url {_q(url)}" if env else "")}
 
 
 def write_skill(folder: Path) -> Path:
@@ -392,7 +406,7 @@ def write_skill(folder: Path) -> Path:
         guide = GUIDE.read_text(encoding="utf-8")
     except OSError:
         guide = INSTRUCTIONS
-    (folder / "SKILL.md").write_text(SKILL_HEAD.replace("{mcp}", str(HERE / "mcp_server.py")) + guide, encoding="utf-8")
+    (folder / "SKILL.md").write_text(SKILL_HEAD.replace("python3 {mcp}", f"{_q(_python())} {_q(str(HERE / 'mcp_server.py'))}") + guide, encoding="utf-8")
     return folder / "SKILL.md"
 
 
@@ -406,7 +420,7 @@ def cli(argv: list) -> int:
     if argv[0] == "--setup":      # show everything, change nothing
         for h in HARNESSES:
             s = setup(h, url)
-            print(f"{h}:\n  {s['command']}\n  skill -> {s['skill_dir']}/SKILL.md   ({s['note']})\n  or simply: {s['install']}\n")
+            print(f"{h}:\n  {s['command']}\n  skill -> {Path(s['skill_dir']) / 'SKILL.md'}   ({s['note']})\n  or simply: {s['install']}\n")
         return 0
     if argv[0] == "--install" and len(argv) > 1:
         try:
@@ -433,6 +447,12 @@ def cli(argv: list) -> int:
 
 
 def main():
+    if os.name == "nt":          # Windows consoles are not UTF-8 (cp949, cp932 …): printing "→" or Korean would raise
+        for st in (sys.stdin, sys.stdout, sys.stderr):
+            try:
+                st.reconfigure(encoding="utf-8", errors="replace")
+            except (AttributeError, ValueError):
+                pass
     if len(sys.argv) > 1:
         sys.exit(cli(sys.argv[1:]))
     for line in sys.stdin:
