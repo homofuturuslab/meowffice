@@ -28,6 +28,7 @@ class Meowffice < Formula
   service do
     run [opt_bin/"meowffice"]
     keep_alive true
+    process_type :interactive
     environment_variables PATH: std_service_path_env
     log_path var/"log/meowffice.log"
     error_log_path var/"log/meowffice.log"

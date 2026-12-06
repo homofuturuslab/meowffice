@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.3.1 — 2026-12-06
+
+- macOS: the service that `--install` (and `brew services`) registers now runs as an interactive process (`ProcessType` `Interactive`), so the office keeps answering while something heavy uses every core. Run `python3 server.py --install` again (or `brew services restart meowffice`) to pick it up.
+
 ## v0.3.0 — 2026-12-06
 
 - New office, **Toyffice**: toy figures, wind-up robots, teddy bears, rubber ducks, piggy banks, sock monkeys, patchwork bunnies and block buddies (Settings → Office animals).

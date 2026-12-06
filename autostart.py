@@ -79,6 +79,7 @@ def install(args) -> int:
   <key>ThrottleInterval</key><integer>10</integer>
   <key>StandardOutPath</key><string>{log}</string>
   <key>StandardErrorPath</key><string>{log}</string>
+  <key>ProcessType</key><string>Interactive</string>
 </dict></plist>
 """, encoding="utf-8")
         uid = os.getuid()
