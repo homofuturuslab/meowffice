@@ -68,9 +68,12 @@ function chatSend(msg) {
 const post = (path, body) => { inputWaiting = null; sendChain = sendChain.then(() => api(path, body)).catch(() => {}); return sendChain; };
 function connState(ok) {
   const c = chat; if (!c) return;
-  c.fails = ok ? 0 : (c.fails || 0) + 1;
-  $('#chat-conn').className = 'chat-conn ' + (ok ? 'on' : c.fails >= 3 ? 'off' : '');
-  $('#chat-lost').hidden = c.fails < 3;
+  // "Lost" needs failures for 8 s on end, not three quick ones: a phone network drops for a second or two all the
+  // time, and the polls keep trying by themselves — the first success clears it.
+  if (ok) { c.fails = 0; c.failSince = 0; } else { c.fails = (c.fails || 0) + 1; c.failSince = c.failSince || Date.now(); }
+  const lost = !ok && c.fails >= 3 && Date.now() - c.failSince >= 8000;
+  $('#chat-conn').className = 'chat-conn ' + (ok ? 'on' : lost ? 'off' : '');
+  $('#chat-lost').hidden = !lost;
 }
 const termVisible = () => !!chat && (chat.mode === 'term' || chat.peek);
 // Redraw xterm from a screen capture: home, then each row cleared and rewritten, then the cursor.
@@ -190,6 +193,9 @@ function chatLabels() {
   $('#peek-msg').textContent = t('peekMsg'); $('#peek-x').innerHTML = ICO.x; $('#peek-x').setAttribute('aria-label', t('close'));
   $('#chat-lost-msg').textContent = t('lost');
   $('#chat-retry').textContent = t('retry');
+  // A window opened on a plain shell keeps up when an agent starts in it later (or quits): the chat button follows.
+  const now = chat && data?.agents?.find((x) => x.id === chat.id);
+  if (now && now.kind !== chat.kind) { chat.kind = now.kind; $('#chat-mode').hidden = !(now.kind === 'claude' || now.kind === 'agy'); }
   if (chat) { const b = $('#chat-mode'), toTerm = chat.mode === 'talk', lab = toTerm ? t('modeTerm') : t('modeTalk');
     b.innerHTML = toTerm ? ICO.term : ICO.talk; b.title = lab; b.setAttribute('aria-label', lab); }
   if (chat) {
@@ -368,6 +374,7 @@ function peek(on) {
 // If it is already gone, no esc: for a working cat esc means "stop". (No esc for a question prompt either — it would cancel it.)
 $('#peek-x').addEventListener('click', () => { if (!chat) return; if (chat.blocked) chatSend({ type: 'input', data: E }); peek(false); loadChat(); });
 function chatMode(m) {
+  if (chat.usage) usageClose(m === 'term');
   chat.mode = m;
   if (m === 'talk' && !chat.timer) chat.timer = setInterval(loadChat, 1500);   // polling stops when a chat had no transcript; restart it
   peek(false);
@@ -424,13 +431,21 @@ $('#chat-log').addEventListener('scroll', () => {
 async function loadChat() {
   const c = chat;
   if (!c || c.mode !== 'talk' || document.hidden) return;
+  if (c.loading && Date.now() - c.loading < 9000) return;   // one request at a time: a slow server must not get a pile of them
+  c.loading = Date.now();
   let r;
-  try { r = await readChat(c); } catch { return; }
+  try { r = await Promise.race([readChat(c), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 8000))]); } catch { c.loading = 0; return; }
+  c.loading = 0;
   if (chat !== c) return;
   if (!r.items) {   // no transcript (shell, or agy started without a conversation id) → terminal only
+    // One empty answer is not proof: on a busy machine the lookup can time out. A chat that already showed bubbles
+    // stays as it is; a new one waits for three empty answers in a row.
+    c.noItems = (c.noItems || 0) + 1;
+    if ((c.kind === 'claude' || c.kind === 'agy') && (c.hadItems || c.noItems < 3)) return;
     // No transcript yet (e.g. Claude before its first turn): show the terminal, keep the chat button for later.
     clearInterval(c.timer); c.timer = 0; if (c.kind !== 'claude' && c.kind !== 'agy') $('#chat-mode').hidden = true; chatMode('term'); return;
   }
+  c.noItems = 0; c.hadItems = true;
   // "blocked" (another screen holds the input box) flickers briefly, e.g. while agy types a report.
   // So the terminal never pops up or down by itself — only the battery key, a /command or "Show it" raise it,
   // and ✕ lowers it — and the warning strip needs 3 s of blocked to appear and 3 s of clear to go.
@@ -483,7 +498,7 @@ async function loadChat() {
     if (x.kind === 'image') return `<div class="msg a">${av}<div class="bub2">${imgRow}${x.text ? md(x.text) : ''}${tm}</div></div>`;
     const next = r.items[i + 1];
     const showAv = !next || next.role !== 'a' || next.kind !== 'text';
-    return `<div class="msg a">${showAv ? av : '<span style="width:32px;flex:none"></span>'}<div class="bub2">${md(x.text)}${tm}</div></div>`;
+    return `<div class="msg a">${showAv ? av : '<span style="width:32px;flex:none"></span>'}<div class="bub2">${md(x.text)}${imgRow}${tm}</div></div>`;
   }).join('');
   html += wait.map((w) => `<div class="msg u pending"><div class="bub2">${md(w.text)}<span class="qs">${esc(t('qWait'))}</span></div></div>`).join('');
   // A message with pasted images shows the local thumbnails until the real transcript bubble takes over.
@@ -879,7 +894,13 @@ for (const ev of ['focusin', 'focusout']) $('#chat').addEventListener(ev, () => 
 // The sheet opens on top of the chat; in a desktop chat window the main page opens it.
 $('#chat-info').addEventListener('click', () => { if (!chat) return; if (CHAT_ONLY) cwUp({ chatWin: 'info' }); else openAgent(chat.id); });
 $('#chat-close').addEventListener('click', () => { if (!CHAT_ONLY) closeChat(); });   // chat window: minimise (chatwin.js)
-$('#chat-retry').addEventListener('click', () => { if (chat) { chat.fails = 0; $('#chat-lost').hidden = true; chat.h = ''; pollScreen(true); loadChat(); } });
+document.addEventListener('visibilitychange', () => {   // back from another app: old failures do not count, ask again at once
+  const c = chat; if (!c || document.hidden) return;
+  c.fails = 0; c.failSince = 0; c.loading = 0; c.polling = false; $('#chat-lost').hidden = true;
+  pollScreen(true); loadChat();
+});
+addEventListener('online', () => { const c = chat; if (c) { c.fails = 0; c.failSince = 0; pollScreen(true); loadChat(); } });
+$('#chat-retry').addEventListener('click', () => { if (chat) { chat.fails = 0; chat.failSince = 0; chat.loading = 0; $('#chat-lost').hidden = true; chat.h = ''; pollScreen(true); loadChat(); } });
 $('#chat-keys').innerHTML = KEYS.map(([k, , title], i) =>
   `<button type="button" data-k="${i}"${title ? ` title="${esc(title)}" aria-label="${esc(title)}"` : ''}>${k.startsWith('<svg') ? k : esc(k)}</button>`).join('');
 // Mouse wheel for programs that take the mouse (Claude Code scrolls its own screen): SGR wheel reports.
@@ -932,12 +953,106 @@ function termScroll(px) {
   }, { capture: true, passive: false });
   el.addEventListener('touchend', () => { tScroll.y = null; }, { capture: true, passive: true });
 }
+// ── Usage sheet ──
+// EN: The battery key used to switch to the terminal to show /usage. Now it stays in the bubble view: /usage is still
+//     typed into the agent's own terminal (there is no other way to ask), the screen is read back through /api/screen,
+//     the limits are drawn as bars and the terminal screen is closed again with one esc — only if we really saw it.
+//     If it cannot be read in 15 s, the sheet offers the terminal view instead.
+// KO: 배터리 키는 /usage 를 보여 주려고 터미널로 바꿨었다. 이제 말풍선 화면에 머문다: /usage 는 그대로 그 에이전트의
+//     터미널에 넣고(달리 물을 길이 없다), 화면을 /api/screen 으로 읽어 한도를 막대로 그린 뒤, 그 화면이 정말 떠 있었을
+//     때만 esc 한 번으로 닫는다. 15초 안에 못 읽으면 터미널로 보기를 권한다.
+// JA: 電池キーは /usage を見せるために端末表示へ切り替えていた。今は吹き出し表示のまま: /usage はそのエージェントの端末に
+//     入力し、画面を /api/screen で読んで上限をバーで描き、その画面が本当に出ていた時だけ esc 1 回で閉じる。
+const SGR_RE = /\x1b\[[0-9;?]*[A-Za-z]/g;
+function usageParse(kind, lines) {
+  const L = lines.map((l) => String(l).replace(SGR_RE, '').replace(/^[\s│|]+|[\s│|]+$/g, ''));
+  const out = [];
+  let g = '';
+  L.forEach((l, i) => {
+    if (kind === 'agy') {
+      if (/^[A-Z][A-Z &/]+MODELS$/.test(l)) g = l.toLowerCase().replace(/\b[a-z]/g, (ch) => ch.toUpperCase()).replace('And', 'and').replace('Gpt', 'GPT');
+      const m = /^(Weekly|Five Hour) Limit Remaining$/.exec(l);
+      if (!m) return;
+      let left = null, reset = '';
+      for (const k of L.slice(i + 1, i + 3)) {
+        const a = /\]\s*(\d+(?:\.\d+)?)%/.exec(k); if (a) left = +a[1];
+        const b = /(Refreshes in .+|Quota available)/.exec(k); if (b) reset = b[1].trim();
+      }
+      if (left != null) out.push({ group: g, name: m[1] === 'Weekly' ? 'Weekly' : '5-hour', left, reset });
+    } else {
+      if (!/^Current (session|week)/.test(l)) return;
+      let used = null, reset = '';
+      for (const k of L.slice(i + 1, i + 4)) {
+        const a = /(\d+(?:\.\d+)?)% used/.exec(k); if (a) used = +a[1];
+        const b = /^Resets (.+)$/.exec(k); if (b) reset = b[1];
+      }
+      if (used != null) out.push({ group: '', name: l, left: Math.round((100 - used) * 10) / 10, reset });
+    }
+  });
+  return out;
+}
+function usageDraw(c, rows, state) {
+  const box = $('#chat-usage');
+  let g = null, html = '';
+  for (const r of rows) {
+    if (r.group && r.group !== g) { g = r.group; html += `<div class="ug">${esc(g)}</div>`; }
+    const lv = r.left < 20 ? 'low' : r.left < 50 ? 'mid' : 'ok';
+    html += `<div class="ur"><div class="un"><span>${esc(r.name)}</span><b>${t('usageLeft', { n: String(r.left) })}</b></div>`
+      + `<div class="ub ${lv}"><i style="width:${Math.max(0, Math.min(100, r.left))}%"></i></div>${r.reset ? `<div class="ux">${esc(r.reset)}</div>` : ''}</div>`;
+  }
+  const note = state === 'wait' ? `<div class="uw">${t('usageWait')}</div>`
+    : state === 'fail' ? `<div class="uw">${t('usageFail')}</div><button type="button" class="ut" id="usage-term">${t('usageTerm')}</button>` : '';
+  box.innerHTML = `<div class="uh"><span>${t('usageTitle')}</span><button type="button" id="usage-x" aria-label="close">✕</button></div>${html}${note}`;
+  $('#usage-x').onclick = () => usageClose();
+  if ($('#usage-term')) $('#usage-term').onclick = () => { usageClose(true); chatMode('term'); };
+}
+function usageClose(keepScreen) {
+  const c = chat, u = c?.usage;
+  $('#chat-usage').hidden = true;
+  if (!u) return;
+  clearTimeout(u.timer); c.usage = null;
+  if (u.seen && !u.esc && !keepScreen) chatSend({ type: 'input', data: E });   // the /usage screen is still up: close it
+  loadChat();
+}
+function usageOpen() {
+  const c = chat; if (!c) return;
+  if (c.usage) return;
+  const u = c.usage = { t0: Date.now(), rows: [], same: 0, seen: false, esc: false, timer: 0 };
+  $('#chat-usage').hidden = false;
+  usageDraw(c, [], 'wait');
+  chatSend({ type: 'input', data: '/usage' }); setTimeout(() => chatSend({ type: 'input', data: '\r' }), 120);
+  const tick = async () => {
+    if (chat !== c || c.usage !== u) return;
+    let rows = [];
+    try {
+      const r = await Promise.race([api('api/screen?tmux=' + encodeURIComponent(c.id)), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 5000))]);
+      if (r.ok) rows = usageParse(c.kind, (await r.json()).lines || []);
+    } catch { /* try again */ }
+    if (chat !== c || c.usage !== u) return;
+    if (rows.length) {
+      u.seen = true;
+      u.same = JSON.stringify(rows) === JSON.stringify(u.rows) ? u.same + 1 : 0;
+      u.rows = rows;
+      if (u.same >= 1) {                       // two equal reads: the screen has finished drawing
+        usageDraw(c, rows, 'done');
+        chatSend({ type: 'input', data: E }); u.esc = true;
+        return;
+      }
+      usageDraw(c, rows, 'wait');
+    } else if (Date.now() - u.t0 > 15000) { usageDraw(c, [], 'fail'); return; }
+    u.timer = setTimeout(tick, 700);
+  };
+  u.timer = setTimeout(tick, 900);
+}
 async function paneMouse() {
   try { return (await getJSON('api/panestate?tmux=' + encodeURIComponent(chat.id))).mouse; } catch { return false; }
 }
 async function chatSpecial(what) {
   if (!chat) return;
-  if (what === '@usage') { chatSend({ type: 'input', data: '/usage' }); setTimeout(() => chatSend({ type: 'input', data: '\r' }), 120); chatMode('term'); return; }   // full terminal view, not the peek popup
+  if (what === '@usage') {
+    if (chat.mode === 'talk' && (chat.kind === 'claude' || chat.kind === 'agy')) { usageOpen(); return; }   // bars in the chat view (usage sheet)
+    chatSend({ type: 'input', data: '/usage' }); setTimeout(() => chatSend({ type: 'input', data: '\r' }), 120); chatMode('term'); return;
+  }
   const mouse = await paneMouse();
   const c = chat; if (!c) return;
   if (what === '@copy-exit') {          // leave history and jump to the live screen
@@ -1001,21 +1116,59 @@ $('#chat-log').addEventListener('click', (e) => {
 //     Esc 는 캡처 단계에서 잡아 터미널로 가지 않고 보기 창만 닫는다.
 // JA: 会話の画像をタップすると全画面で開く。画像をタップで等倍、外側・✕・Esc で閉じる。
 //     Esc はキャプチャ段階で受け、ターミナルには送らずビューアだけを閉じる。
+// The viewer is built in the top page when this chat is a floating window (an iframe), so it fills the browser, not the window.
+// ‹ › (and ← →) step through every image of this conversation; small images are enlarged up to 2× to fit.
+const lbHost = () => { try { if (window.parent !== window && window.parent.document) return window.parent; } catch { /* other origin */ } return window; };
+let lbState = null;   // { lb, list, i }
+function lbClose() { if (lbState) { lbState.lb.remove(); lbState = null; } }
+function lbFit() {
+  if (!lbState) return;
+  const { lb } = lbState, big = lb.querySelector('img');
+  big.style.width = big.style.height = '';
+  if (big.classList.contains('zoom') || !big.naturalWidth) return;
+  const cs = lb.ownerDocument.defaultView.getComputedStyle(lb);
+  const aw = lb.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), ah = lb.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  const k = Math.min(aw / big.naturalWidth, ah / big.naturalHeight, 2);
+  if (k > 1) { big.style.width = Math.floor(big.naturalWidth * k) + 'px'; big.style.height = 'auto'; }
+}
+function lbShow(i) {
+  const s = lbState; if (!s) return;
+  s.i = (i + s.list.length) % s.list.length;
+  const big = s.lb.querySelector('img'); big.classList.remove('zoom'); big.style.width = big.style.height = '';
+  big.src = s.list[s.i];
+  s.lb.classList.toggle('one', s.list.length < 2);
+  s.lb.querySelector('.lb-n').textContent = s.list.length > 1 ? `${s.i + 1} / ${s.list.length}` : '';
+}
+function lbKey(e) {
+  if (!lbState) return;
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); lbClose(); }
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); lbShow(lbState.i + (e.key === 'ArrowLeft' ? -1 : 1)); }
+}
 $('#chat-log').addEventListener('click', (e) => {
   const im = e.target.closest('img.cimg'); if (!im) return;
-  let lb = $('#lightbox');
-  if (!lb) {
-    lb = document.createElement('div'); lb.id = 'lightbox';
-    lb.innerHTML = `<button type="button" class="lb-x" aria-label="${esc(t('close'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M7 7h1v1h-1zM7 14h1v1h-1zM8 8h1v1h-1zM8 13h1v1h-1zM9 9h1v1h-1zM9 12h1v1h-1zM10 10h1v1h-1zM10 11h1v1h-1zM11 10h1v1h-1zM11 11h1v1h-1zM12 9h1v1h-1zM12 12h1v1h-1zM13 8h1v1h-1zM13 13h1v1h-1zM14 7h1v1h-1zM14 14h1v1h-1z"/></svg></button><button type="button" class="lb-save" aria-label="${esc(t('imgSave'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M6 10h1v1h-1zM6 11h1v1h-1zM6 12h1v1h-1zM6 13h1v1h-1zM6 14h1v1h-1zM7 9h1v1h-1zM7 15h1v1h-1zM8 9h1v1h-1zM8 15h1v1h-1zM9 10h1v1h-1zM9 15h1v1h-1zM10 6h1v1h-1zM10 7h1v1h-1zM10 8h1v1h-1zM10 9h1v1h-1zM10 10h1v1h-1zM10 11h1v1h-1zM10 12h1v1h-1zM10 15h1v1h-1zM11 6h1v1h-1zM11 7h1v1h-1zM11 8h1v1h-1zM11 9h1v1h-1zM11 10h1v1h-1zM11 11h1v1h-1zM11 12h1v1h-1zM11 15h1v1h-1zM12 10h1v1h-1zM12 15h1v1h-1zM13 9h1v1h-1zM13 15h1v1h-1zM14 9h1v1h-1zM14 15h1v1h-1zM15 10h1v1h-1zM15 11h1v1h-1zM15 12h1v1h-1zM15 13h1v1h-1zM15 14h1v1h-1z"/></svg></button><img alt="">`;
-    lb.addEventListener('click', (ev) => {
-      if (ev.target.closest('.lb-save')) { imgSave(lb.querySelector('img').src); return; }
-      if (ev.target.tagName !== 'IMG' || ev.target.classList.contains('zoom')) lb.hidden = true;
-      else ev.target.classList.add('zoom');
-    });
-    document.body.append(lb);
-  }
-  const big = lb.querySelector('img'); big.classList.remove('zoom'); big.src = im.src; lb.hidden = false;
+  lbClose();
+  const host = lbHost(), doc = host.document;
+  doc.getElementById('lightbox')?.remove();   // one left by another chat window
+  const lb = doc.createElement('div'); lb.id = 'lightbox';
+  lb.innerHTML = `<button type="button" class="lb-x" aria-label="${esc(t('close'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M7 7h1v1h-1zM7 14h1v1h-1zM8 8h1v1h-1zM8 13h1v1h-1zM9 9h1v1h-1zM9 12h1v1h-1zM10 10h1v1h-1zM10 11h1v1h-1zM11 10h1v1h-1zM11 11h1v1h-1zM12 9h1v1h-1zM12 12h1v1h-1zM13 8h1v1h-1zM13 13h1v1h-1zM14 7h1v1h-1zM14 14h1v1h-1z"/></svg></button><button type="button" class="lb-save" aria-label="${esc(t('imgSave'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M6 10h1v1h-1zM6 11h1v1h-1zM6 12h1v1h-1zM6 13h1v1h-1zM6 14h1v1h-1zM7 9h1v1h-1zM7 15h1v1h-1zM8 9h1v1h-1zM8 15h1v1h-1zM9 10h1v1h-1zM9 15h1v1h-1zM10 6h1v1h-1zM10 7h1v1h-1zM10 8h1v1h-1zM10 9h1v1h-1zM10 10h1v1h-1zM10 11h1v1h-1zM10 12h1v1h-1zM10 15h1v1h-1zM11 6h1v1h-1zM11 7h1v1h-1zM11 8h1v1h-1zM11 9h1v1h-1zM11 10h1v1h-1zM11 11h1v1h-1zM11 12h1v1h-1zM11 15h1v1h-1zM12 10h1v1h-1zM12 15h1v1h-1zM13 9h1v1h-1zM13 15h1v1h-1zM14 9h1v1h-1zM14 15h1v1h-1zM15 10h1v1h-1zM15 11h1v1h-1zM15 12h1v1h-1zM15 13h1v1h-1zM15 14h1v1h-1z"/></svg></button><button type="button" class="lb-prev" aria-label="${esc(t('imgPrev'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M12 6h2v1h-2zM12 15h2v1h-2zM11 7h2v1h-2zM11 14h2v1h-2zM10 8h2v1h-2zM10 13h2v1h-2zM9 9h2v1h-2zM9 12h2v1h-2zM8 10h2v1h-2zM8 11h2v1h-2z"/></svg></button><button type="button" class="lb-next" aria-label="${esc(t('imgNext'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M9 6h2v1h-2zM9 15h2v1h-2zM10 7h2v1h-2zM10 14h2v1h-2zM11 8h2v1h-2zM11 13h2v1h-2zM12 9h2v1h-2zM12 12h2v1h-2zM13 10h2v1h-2zM13 11h2v1h-2z"/></svg></button><span class="lb-n"></span><img alt="">`;
+  const all = [...$('#chat-log').querySelectorAll('img.cimg')];
+  lbState = { lb, list: all.map((x) => x.src), i: 0 };
+  lb.addEventListener('click', (ev) => {
+    if (ev.target.closest('.lb-save')) { imgSave(lb.querySelector('img').src); return; }
+    if (ev.target.closest('.lb-prev')) { lbShow(lbState.i - 1); return; }
+    if (ev.target.closest('.lb-next')) { lbShow(lbState.i + 1); return; }
+    if (ev.target.tagName !== 'IMG') { lbClose(); return; }
+    ev.target.classList.toggle('zoom'); lbFit();
+  });
+  lb.querySelector('img').addEventListener('load', lbFit);
+  lb.addEventListener('keydown', lbKey);
+  lb.tabIndex = -1;
+  doc.body.append(lb);
+  lbShow(Math.max(0, all.indexOf(im)));
+  if (host !== window) lb.focus({ preventScroll: true });   // keys go to the viewer, not to the terminal behind it
 });
+window.addEventListener('resize', lbFit);
+window.addEventListener('pagehide', lbClose);
 // Save the shown image. Phones: the share sheet with the file (iPhone: "Save Image" puts it in Photos); elsewhere, or if
 // sharing is refused, an ordinary download.
 async function imgSave(src) {
@@ -1031,11 +1184,7 @@ async function imgSave(src) {
   a.href = u; a.download = name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(u), 10000);
 }
-window.addEventListener('keydown', (e) => {
-  const lb = $('#lightbox');
-  if (e.key !== 'Escape' || !lb || lb.hidden) return;
-  e.preventDefault(); e.stopPropagation(); lb.hidden = true;
-}, true);
+window.addEventListener('keydown', lbKey, true);
 function chatSubmit() {
   if (chat?.mode === 'talk' && att.length) { attSend(chat); return; }   // images first go up as files
   const ta = $('#chat-text'), text = ta.value, c = chat;
@@ -1138,8 +1287,14 @@ $('#chat-att').addEventListener('click', (e) => {
   attDraw();
 });
 $('#chat-pic').addEventListener('mousedown', (e) => e.preventDefault());
-$('#chat-pic').addEventListener('click', () => $('#chat-file').click());
-$('#chat-file').addEventListener('change', (e) => { attAdd([...e.target.files]); e.target.value = ''; });
+// Android's picture picker has no camera in it (the iPhone's does), so there the button first asks: take a photo or choose.
+const ATT_ANDROID = /Android/i.test(navigator.userAgent);
+$('#chat-pic').addEventListener('click', (e) => {
+  if (!ATT_ANDROID || typeof openMenu !== 'function') { $('#chat-file').click(); return; }   // openMenu: arrange.js
+  const r = e.currentTarget.getBoundingClientRect();
+  openMenu(t('attPick'), [{ label: t('attCam'), act: () => $('#chat-cam').click() }, { label: t('attLib'), act: () => $('#chat-file').click() }], r.left, r.top - 8);
+});
+for (const id of ['#chat-file', '#chat-cam']) $(id).addEventListener('change', (e) => { attAdd([...e.target.files]); e.target.value = ''; });
 for (const ev of ['focus', 'blur']) $('#chat-text').addEventListener(ev, () => setPh(ev === 'focus' ? 'phImg' : 'ph'));
 // Desktop bonus: drop image files on the chat window.
 {
@@ -1150,10 +1305,17 @@ for (const ev of ['focus', 'blur']) $('#chat-text').addEventListener(ev, () => s
 }
 $('#chat-form').addEventListener('submit', (e) => { e.preventDefault(); chatSubmit(); });
 // With an empty box, special keys go straight to the terminal (arrows to pick, Esc to interrupt…).
+// A real keyboard on a touch device shows itself by letter/digit keydowns that carry a code (KeyA, Digit1, Space);
+// the on-screen keyboard never sends those. (Return alone does not tell: some on-screen keyboards give it a code.)
+let hwTypedAt = 0;
+$('#chat-text').addEventListener('keydown', (e) => { if (/^(Key|Digit|Space|Shift|Control|Alt|Meta|Arrow)/.test(e.code || '')) hwTypedAt = Date.now(); }, true);
+const softReturn = () => matchMedia('(pointer: coarse)').matches && Date.now() - hwTypedAt > HW_TRUST;
 const RAW = { ArrowUp: '\x1b[A', ArrowDown: '\x1b[B', ArrowLeft: '\x1b[D', ArrowRight: '\x1b[C', Escape: '\x1b', Backspace: '\x7f' };
 $('#chat-text').addEventListener('keydown', (e) => {
   if (e.isComposing || e.keyCode === 229) return;          // never interfere while an IME is composing
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); chatSubmit(); return; }
+  // On-screen keyboard: Return makes a new line (the paw button sends), as in the Claude apps. A real keyboard keeps
+  // Enter = send, Shift+Enter = new line.
+  if (e.key === 'Enter' && !e.shiftKey) { if (softReturn()) return; e.preventDefault(); chatSubmit(); return; }
   if (e.target.value !== '') return;
   if (e.key === 'Backspace' && att.length && !attSend.busy) { e.preventDefault(); URL.revokeObjectURL(att.pop().url); attDraw(); return; }   // empty box: ⌫ drops the last chip
   let seq = RAW[e.key];

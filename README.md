@@ -23,7 +23,7 @@ switch between the terminal view and the chat view.
 ## Contents
 
 - [Why](#why) · [Highlights](#highlights) · [Quick start](#quick-start) · [What it recognises](#what-it-recognises)
-- [Five offices](#five-offices) · [Nine cities](#nine-cities)
+- [Six offices](#six-offices) · [Thirteen cities](#thirteen-cities)
 - [Let your agents set it up (MCP)](#let-your-agents-set-it-up-mcp)
 - [Using the office](#using-the-office): [states](#reading-it-at-a-glance), [chat](#talking-to-an-agent), [the building](#the-building), [wake and sleep](#wake-and-sleep), [settings](#settings)
 - [office.json](#officejson) · [Command line](#command-line)
@@ -41,10 +41,11 @@ Seeing at a glance who is working, who is resting and who is waiting for me turn
   pick an answer to a multiple-choice question, or type into the terminal.
 - **Built on tmux, for four agent programs.** Claude Code, Antigravity (agy), Codex and opencode sit side by side with
   plain shells, whatever editor you use. Nothing is installed into the agents.
-- **Five offices.** Meowffice (cats), Bowffice (dogs), Zooffice (everything), Dinoffice (dinosaurs) and Aquaffice (sea
-  creatures): 23 kinds of animal, each with its own body, walk and sleeping pose.
-- **Nine cities outside.** Manhattan, Tokyo, Seoul, Paris, London, Rome, Los Angeles, Chicago, and Aqua City under the
-  sea, with real local weather and a sky that follows the time of day.
+- **Six offices.** Meowffice (cats), Bowffice (dogs), Zooffice (everything), Dinoffice (dinosaurs), Aquaffice (sea
+  creatures) and Toyffice (toys): 23 kinds of animal and eight toys, each with its own body, walk and sleeping pose.
+- **Thirteen cities outside.** Manhattan, Tokyo, Seoul, Paris, London, Rome, Los Angeles, Chicago, Cairo, the Amazon
+  rainforest, the savanna, Aqua City under the sea, and a Toy Town built of bricks, with real local weather and a sky that follows the time of day. For the holidays there is the **Christmas town** ("Merry Meowffice"): a snowy
+  town with a big Christmas tree, lights in every room and everyone in costume.
 - **Your agents can set it up themselves.** Meowffice comes with an MCP server, a guide for agents and a one-line
   install for each agent program. Say "set up my Meowffice" and they seat, name and dress everyone.
 - **Wake and sleep.** Drag a sleeping agent into a room to start it again, or drag a running one to the lounge to put
@@ -117,7 +118,7 @@ Meowffice checks your tmux sessions every few seconds. Nothing is installed into
 - **The office manager is there from the start.** When the server starts, it opens one empty tmux session named `office-manager` (a shell in your home folder) and seats it in the top room. Open it, switch to the terminal view and start `claude`, `agy`, `codex` or `opencode` there. If you close the session it sleeps in the lounge, and waking it opens a new empty shell. It is an ordinary agent: rename it, move it, change its look, or choose **Remove from office…** in its menu to drop it for good.
 - Agents listed in office.json that have no live session are drawn asleep in the lounge.
 
-## Five offices
+## Six offices
 
 You choose both the office and the city in Settings:
 
@@ -133,6 +134,7 @@ name on screen changes to match.
 | **Zooffice** | Everyone together | all 23 kinds below, a different one for each agent |
 | **Dinoffice** | Dinosaurs | T-rex, triceratops, stegosaurus, brachiosaurus, pterodactyl, raptor, in two colours each |
 | **Aquaffice** | Sea creatures | octopus, fish, shark, crab, jellyfish, seal, penguin, turtle, whale, pufferfish, in two colours each |
+| **Toyffice** | Toys | teddy bear, tin robot with a wind-up key, rubber duck, piggy bank, plush bunny, sock monkey, building-block buddy, little plastic toy person, in three colours each |
 
 Each agent's animal and colour are derived from its session name, so it looks the same on every device and after
 every restart. To choose them yourself, right-click the agent (long-press on a phone) and pick an animal, coat or
@@ -190,7 +192,7 @@ The six cat coats and all 21 outfits:
 |---|---|---|
 | ![Sea creatures in Seoul wearing fishbowl helmets](docs/screenshots/gear-bowl.png) | ![Land animals in Aqua City wearing diving gear](docs/screenshots/gear-dive.png) | ![Sea creatures swimming at home](docs/screenshots/gear-swim.png) |
 
-## Nine cities
+## Thirteen cities
 
 The title screen shows the street outside your office tower, and the same city stays behind the office as a backdrop.
 Choose the city in **Settings → City theme**.
@@ -206,15 +208,20 @@ Choose the city in **Settings → City theme**.
 | **Los Angeles** | dry hills with a big sign, a downtown cluster, palms, low pastel stucco shops, convertibles and pickups on a wide boulevard | TACOS, MOTEL, DINER, SURF |
 | **Chicago** | a black stepped tower with twin antennas, an X-braced tower, corn-cob towers, brick blocks, the elevated train | BAR, DONUTS, POPCORN, BURGERS, HOT DOGS, PIZZA, DINER, BLUES, TAVERN, DELI, COFFEE, BBQ |
 | **Aqua City** | the seabed: kelp and coral, a sunken skyline under glass domes, light rays, rising bubbles, fish schools, a submarine and a whale instead of traffic | — |
+| **Cairo** | the office is a stepped sandstone pyramid with a sphinx that has a cat's face beside it; dunes, far pyramids and sails on the river behind, mud-brick houses with awnings, market stalls, date palms and torches, a camel caravan, three-wheelers and white taxis | BAZAAR, SPICE, TEA, CARPETS, DATES, PAPYRUS, FALAFEL, LAMPS, PERFUME, KOSHARI, BAKLAVA, HAMMAM and some fifty more bazaar words |
+| **Amazon rainforest** | the office is a treehouse: a giant kapok tree carrying three thatched cabins, ladders and a rope bridge; layers of canopy and mist, stilt huts, a boardwalk, jeeps on a dirt track, macaws overhead, and a river with canoes, motor boats, a riverboat and a raft instead of traffic | — |
+| **Savanna** | the office is a giant baobab with windows cut into its trunk; golden grass, flat-topped acacias, thatched huts, termite mounds, a waterhole with giraffes and elephants far off, a snow-capped mountain, a campfire at night, safari jeeps, a zebra-striped van and a bus on a dirt track | SAFARI |
+| **Toy Town** | a town of studded building bricks: the office is a brick castle with turrets, flags and a drawbridge, next to a big toy shop; block houses, stacked-plate trees, a wooden train on a block viaduct, play-mat hills, a kite and balloons, chunky toy cars and a wind-up bus | TOY SHOP |
+| **Christmas town** | a snowy Christmas town: a big decorated tree whose lights twinkle, gabled houses with strings of lights, a church spire, a snowman, Santa's sleigh crossing the sky behind a red-nosed reindeer. Inside, the rooms get lights, the plants get baubles, and the animals wear Santa hats, antlers and elf suits | TOYS, BAKERY, COCOA, GIFTS, BOOKS, CANDY, CAFE |
 
-- **The tower** is the same in every city, with your office's name on its crown and blade sign. Its windows are your
+- **The tower** is the same in the city themes (the Christmas town, Cairo, the Amazon, the savanna and Toy Town build their own office: a fir tree, a pyramid, a treehouse, a baobab, a brick castle), with your office's name on its crown and blade sign. Its windows are your
   agents: lit while they work, blinking **?** or **!** when they need you. Tap the tower to enter.
 - **The street is alive**: your awake agents walk past as themselves, traffic drives by and clouds drift.
 - **Time and weather are real.** The sky follows your local time (dawn, day, dusk, and night with a moon and stars)
   and the weather where you are, or in a city you pick under **Settings → Weather**: clear, cloudy, fog, rain, snow or
   thunder. Under the sea, the weather turns into murk, more bubbles and marine snow. You can switch weather off.
 - **Aquaffice moves the city under the sea** and remembers your previous city for when you switch back. Any other
-  office can also choose Aqua City.
+  office can also choose Aqua City. **Toyffice moves to Toy Town** in the same way.
 
 ## Let your agents set it up (MCP)
 
@@ -428,7 +435,7 @@ Settings on a phone, and the light theme:
 
 | Shared by every device (change it on one and the others follow) | Set on each device (to fit its screen) |
 |---|---|
-| Office animals · City theme · Weather place · Light / dark · each agent's name, role, outfit, coat and animal · rooms and floors | App icon · Pixel-art scale 1× / 2× / 4× · Pixel or smooth font, text size S / M / L / XL · Office width (3 / 4 / 5 desks a row) and position · Always-on minimap · Start at the city or the office · Moving or still city backdrop · Tilt to pan on a phone |
+| Office animals · City theme · Weather place · Light / dark · each agent's name, role, outfit, coat and animal · rooms and floors | App icon · Pixel-art scale 1× / 2× / HD · Pixel or smooth font, text size S / M / L / XL · Office width (3 / 4 / 5 desks a row) and position · Always-on minimap · Start at the city or the office · Moving or still city backdrop · Tilt to pan on a phone |
 
 Also in Settings: **Phone access** (the QR code for your tailnet address), **Let your agents decorate** (the install
 lines), and the list of hidden agents.
@@ -484,7 +491,7 @@ cp office.example.json office.json     # or ~/.config/meowffice/office.json
 | `concierge` | `{"agent": "<session>", "name": "…"}` links the lobby NPC to a resident agent. |
 | `bots` | `[{"id", "name", "category", "room", "status_file"}]`. A bot is anything that writes `{"state": "running|idle|failed|rest", "title": "…", "at": <unix time>}` to its status file. |
 | `board` | `{"room", "items": [{"label", "value" or "file" + "key", "sub", "color"}]}` — up to three numbers on a wall. Optional `"link"` (a path under `web/` or an http(s) address) and `"title"`: tapping the board opens that page over the office. |
-| `species` | The default office animals: `cat`, `dog`, `zoo`, `dino`, `ocean`. |
+| `species` | The default office animals: `cat`, `dog`, `zoo`, `dino`, `ocean`, `toy`. |
 | `ui_theme` | Written by the page: the animals, city, weather place and light / dark shared by every device. |
 | `manager` | The office manager's empty tmux session: `false` turns it off, a string uses that session name instead of `office-manager`. |
 | `default_room`, `ignore`, `show_sleeping` | Where unlisted sessions sit, sessions to leave out, whether sleepers are drawn (default yes). |

@@ -27,11 +27,16 @@ const RANK = { permission: 0, error: 1, working: 2, idle: 3, away: 4, sleep: 5 }
 
 // ── Settings: pixel-art upscaling and text style, per device.
 let artScale = [1, 2, 4].includes(+ls('mw.art')) ? +ls('mw.art') : 1;
-let fontMode = ['pixel-s', 'pixel-l', 'smooth'].includes(ls('mw.font')) ? ls('mw.font') : 'pixel-s';
-const applyFont = () => { const c = document.documentElement.classList; c.remove('font-pixel-s', 'font-pixel-l', 'font-smooth'); c.add('font-' + fontMode); };
-applyFont();
-// Text size: small / medium / large / extra large (style.css "Text size" maps it onto crisp pixel-font steps).
+if (window.Sprites && Sprites.setArt) Sprites.setArt(artScale);
+// Text style: pixel or smooth. (Older versions had 'pixel-s' / 'pixel-l': 'pixel-l' becomes 'pixel' one size up.)
 const TEXT_SIZES = ['s', 'm', 'l', 'xl'];
+const FONT_MODES = ['pixel', 'smooth'];
+if (ls('mw.font') === 'pixel-l') { const i = TEXT_SIZES.indexOf(ls('mw.textSize') || 'm'); ls('mw.textSize', TEXT_SIZES[Math.min(3, (i < 0 ? 1 : i) + 1)]); }
+if (/^pixel-/.test(ls('mw.font') || '')) ls('mw.font', 'pixel');
+let fontMode = FONT_MODES.includes(ls('mw.font')) ? ls('mw.font') : 'pixel';
+const applyFont = () => { const c = document.documentElement.classList; c.remove('font-pixel', 'font-smooth'); c.add('font-' + fontMode); };
+applyFont();
+// Text size: small / medium / large / extra large, the same pixel sizes in both styles (style.css "Text size").
 let textSize = TEXT_SIZES.includes(ls('mw.textSize')) ? ls('mw.textSize') : 'm';
 const applyTextSize = () => { const c = document.documentElement.classList; c.remove('ts-s', 'ts-l', 'ts-xl'); if (textSize !== 'm') c.add('ts-' + textSize); };
 applyTextSize();
@@ -52,6 +57,7 @@ let roomSig = '';
 // ── Sprite canvases and the optional Scale2x (EPX) upscaling ──
 // EN: Sprites are always drawn at base resolution on an offscreen canvas; flush() copies it to the visible canvas
 //     at 1×, or smooths it with EPX once (2×) or twice (4×). The CSS size never changes, only the backing pixels.
+//     At 4× ("HD" in Settings) Sprites.hd adds rounded corners, shading and face detail; plain canvases (dials, text) skip that.
 // KO: 그림은 늘 원래 해상도로 화면 밖 캔버스에 그리고, flush() 가 보이는 캔버스로 옮긴다(1×), 또는 EPX 로 한 번(2×)·두 번(4×) 다듬는다.
 //     CSS 크기는 그대로이고 픽셀 수만 바뀐다.
 // JA: ドット絵は常に元の解像度で画面外キャンバスに描き、flush() が表示用キャンバスへ写す（1×）、または EPX で 1 回（2×）・2 回（4×）
@@ -78,15 +84,21 @@ function epx(src, w, h) {
 }
 function flush(cv) {
   const p = pixOf(cv), w = cv._bw, h = cv._bh, s = artScale;
-  if (cv.width !== w * s || cv.height !== h * s) { cv.width = w * s; cv.height = h * s; }
+  if (cv.width !== w * s || cv.height !== h * s) { cv.width = w * s; cv.height = h * s; p.last = null; }
   const g = cv.getContext('2d');
   if (s === 1) { g.clearRect(0, 0, w, h); g.drawImage(p.base, 0, 0); return; }
   let px = new Uint32Array(p.ctx.getImageData(0, 0, w, h).data.buffer), cw = w, ch = h;
+  if (s === 4) {   // HD: Sprites.hd does the two EPX steps and the rest; skipped when the picture has not changed
+    const key = s + (cv._plain ? 'p' : 'h');
+    if (p.key === key && p.last && p.last.length === px.length && px.every((v, i) => v === p.last[i])) return;
+    p.key = key; p.last = px.slice();
+    if (!cv._plain) { g.putImageData(new ImageData(new Uint8ClampedArray(S.hd(px, w, h, p.ctx._hd, p.ctx._hdE, p.ctx._hdK, p.ctx._hdB).buffer), w * 4, h * 4), 0, 0); return; }
+  } else p.last = null;
   for (let k = 1; k < s; k *= 2) { px = epx(px, cw, ch); cw *= 2; ch *= 2; }
   g.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), cw, ch), 0, 0);
 }
-// Draw into a sprite canvas: fn gets the base-resolution context.
-function paint(cv, fn) { const p = pixOf(cv); fn(p.ctx); flush(cv); }
+// Draw into a sprite canvas: fn gets the base-resolution context. plain = no HD shading (dials, text, windows).
+function paint(cv, fn, plain) { const p = pixOf(cv); p.ctx._hd = p.ctx._hdE = p.ctx._hdK = p.ctx._hdB = null; if (plain) cv._plain = true; fn(p.ctx); flush(cv); }
 
 function draw(c) {
   if (c.chair && c.chair.width !== c.chair._bw * artScale) paint(c.chair, S.drawChair);   // static: only on first draw / art scale change
@@ -219,7 +231,8 @@ const EXERCISE = ['jacks', 'stretch', 'yoga', 'squat', 'pushup'];
 function ownMove(an) {
   if (an === 'dog') return 'spin';
   if (an === 'rabbit') return 'hop';
-  if (S.DINOS.includes(an)) return 'stomp';
+  if (S.DINOS.includes(an) || an === 'robot') return 'stomp';
+  if (an === 'bunny') return 'hop';
   if (S.swims({ animal: an })) return 'swim';
   return '';
 }
@@ -248,7 +261,9 @@ function roamPlan(c, r) {
   if (!path) return null;
   const out = Math.max(3, Math.ceil(polyLen(path) / (ROAM_SPEED * P)));
   const act = 40 + (r >>> 18) % 40;
-  const el = canvas('roamer', S.ROAM_W, S.ROAM_H);
+  const up = S.roamUp ? S.roamUp(c.look) : 0;   // a long-necked animal gets a taller canvas (sprites.js ROAM_UP); the feet stay on the same line
+  const el = canvas('roamer', S.ROAM_W, S.ROAM_H + up);
+  if (up) el.style.height = `calc(${S.ROAM_H + up}px * var(--px))`;
   el.title = c.item.name;
   el.addEventListener('click', () => pick(c.item.id));
   el.addEventListener('contextmenu', (e) => {   // arrange.js opens the menu for the desk cell
@@ -256,7 +271,7 @@ function roamPlan(c, r) {
     c.el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY }));
   });
   floor.querySelector('.roam').append(el);
-  return { start: frame, out, act, end: frame + out * 2 + act, from, to, path, back: path.slice().reverse(), len: polyLen(path), pose, el, room: floor, P,
+  return { start: frame, out, act, end: frame + out * 2 + act, from, to, path, back: path.slice().reverse(), len: polyLen(path), pose, el, up, room: floor, P,
     onTower: kind === 'tower', towerZ: sp.towerZ };
 }
 function roamTick() {
@@ -288,7 +303,7 @@ function roamTick() {
     if (pose === 'swim') { const g = (k - r.out) * Math.PI / 12; x += Math.cos(g) * 10 * r.P - 10 * r.P; y += Math.sin(g) * 6 * r.P - 8 * r.P; }
     r.left = left;
     const snap = (v) => Math.round(v / r.P) * r.P;   // whole art pixels: moves in dot steps, one per tick
-    r.el.style.transform = `translate(${snap(x - 15 * r.P)}px, ${snap(y - 30 * r.P)}px)${left ? ' scaleX(-1)' : ''}`;
+    r.el.style.transform = `translate(${snap(x - 15 * r.P)}px, ${snap(y - (30 + r.up) * r.P)}px)${left ? ' scaleX(-1)' : ''}`;
     // in front of whatever stands higher up the floor, behind what stands lower; on the cat tower: in front of the tower
     r.el.style.zIndex = r.onTower && k >= r.out - 2 && k < r.out + r.act + 2 ? r.towerZ + 1 : roamDepth(y) + 1;
     paint(r.el, (g) => S.drawRoamer(g, c.look, pose, pose === 'walk' ? k : k - r.out, frame));
@@ -487,7 +502,7 @@ let gaugeEls = [];
 function drawGauges() {
   gaugeEls.forEach(({ g, cv, el }) => {
     const v = sysNow ? g.get(sysNow) : null;
-    paint(cv, (ctx) => S.drawGauge(ctx, g.label, v, sysHist[g.key], g.color));
+    paint(cv, (ctx) => S.drawGauge(ctx, g.label, v, sysHist[g.key], g.color), true);
     el.setAttribute('aria-label', `${g.label} ${v == null ? '' : Math.round(v) + '%'} — ${t('sysOpen')}`);
     el.title = el.getAttribute('aria-label');
   });
@@ -506,7 +521,7 @@ function makeGauges() {
   });
   // A window between the monitors and the notice board; the board opens "While you were away".
   const win = canvas('win', S.WIN_W, S.WIN_H);
-  paint(win, (g) => S.drawWindow(g, night()));
+  paint(win, (g) => S.drawWindow(g, night()), true);
   const nb = document.createElement('button');
   nb.className = 'gauge note';
   const ncv = canvas('', S.NOTE_W, S.NOTE_H);
@@ -530,7 +545,7 @@ function makeGauges() {
 let clockEl = null;
 function drawClockNow() {
   if (!clockEl) return;
-  paint(clockEl, (g) => S.drawClock(g, new Date()));
+  paint(clockEl, (g) => S.drawClock(g, new Date()), true);
   clockEl.setAttribute('aria-label', new Date().toTimeString().slice(0, 5));
 }
 setInterval(drawClockNow, 20000);
@@ -538,7 +553,7 @@ let noteEl = null;
 function drawNote() {
   if (!noteEl) return;
   const n = awayData?.total || 0;
-  paint(noteEl.cv, (g) => S.drawNoteBoard(g, n));
+  paint(noteEl.cv, (g) => S.drawNoteBoard(g, n), true);
   noteEl.el.setAttribute('aria-label', t('noteBoard', { n }));
   noteEl.el.title = t('noteBoard', { n });
 }
@@ -751,7 +766,7 @@ function render(d) {
   loungeSplit(by, d);
   const bots = d.bots;
   const fl = floorsOf(d);
-  const sig = [lang, artScale, d.concierge?.agent || '', d.rooms.map((r) => r.id + ':' + r.theme + ':' + JSON.stringify(r.name ?? '') + ':' + (by[r.id] || []).map((a) => a.id + (a.state === 'sleep' ? 'z' : '')).join(',')).join('|'),
+  const sig = [lang, artScale, d.concierge?.agent || '', d.rooms.map((r) => r.id + ':' + r.theme + ':' + (r.pictures || 0) + '.' + (r.picv || 0) + ':' + JSON.stringify(r.name ?? '') + ':' + (by[r.id] || []).map((a) => a.id + (a.state === 'sleep' ? 'z' : '')).join(',')).join('|'),
     bots.map((b) => b.id + b.room).join(','), JSON.stringify(d.board || ''), d.sys?.gpu, JSON.stringify(fl), offDuty.map((a) => a.id).join(',')].join('#');
   const office = $('#office');
   // While something is being dragged (arrange.js) the rooms are not rebuilt; the drop re-renders.
@@ -789,8 +804,9 @@ function render(d) {
         // The first control room carries the monitors; a room with the number board gets the tall wall too.
         const monitors = !walled && r.theme === 'control';
         if (monitors) walled = true;
-        const wallH = monitors || board || offB ? 46 : (th.wallH && th.wallH !== 46 ? th.wallH : 28);
-        sec.style.setProperty('--wall-img', `url(${S.wallURL(th.wall, monitors || board || offB || f.basement ? 'plain' : th.deco === 'plain' ? 'clock' : th.deco, nt, wallH)})`);
+        const pics = !monitors && !board && !offB ? Math.min(6, r.pictures | 0) : 0;   // framed pictures from office.json (rooms[].pictures)
+        const wallH = monitors || board || offB || pics ? 46 : (th.wallH && th.wallH !== 46 ? th.wallH : 28);
+        sec.style.setProperty('--wall-img', `url(${S.wallURL(th.wall, monitors || board || offB || pics || f.basement ? 'plain' : th.deco === 'plain' ? 'clock' : th.deco, nt, wallH)})`);
         sec.style.setProperty('--wall-h', wallH + 'px');
         sec.style.setProperty('--floor-img', `url(${S.floorURL(th.floor)})`);
         sec.setAttribute('aria-label', roomName(r));
@@ -800,6 +816,7 @@ function render(d) {
         if (monitors) sec.querySelector('.wall').prepend(makeGauges());
         else if (board) sec.querySelector('.wall').prepend(makeBoard(d.board));
         else if (offB) sec.querySelector('.wall').prepend(makeOffBoard());
+        else if (pics) sec.querySelector('.wall').prepend(makePics(r.id, pics, r.picv));
         const desks = sec.querySelector('.desks');
         if (r.theme === 'lobby') desks.append(makeConcierge(d));
         (by[r.id] || []).forEach((a) => desks.append(makeAgentCell(a)));
@@ -822,7 +839,6 @@ function render(d) {
       office.append(st);
     });
     layoutOffice();
-    renderFavs();
   } else {
     d.agents.forEach((a) => { const c = cells.get('a:' + a.id); if (c) updateAgentCell(c, a); });
     bots.forEach((b) => { const c = cells.get('b:' + b.id); if (c) updateBotCell(c, b); });
@@ -836,6 +852,7 @@ function render(d) {
     sec.querySelector('.plate .n').textContent = sec.dataset.theme === 'lobby' ? '' : t('people', { n: sec.dataset.theme === 'lounge' ? list.length : awake });
   });
   mmDraw();
+  renderFavs();
   if (!$('#fpop').hidden) renderFpop();
   renderCounts(d);
   renderBar(d);
@@ -844,6 +861,34 @@ function render(d) {
   cityFeed(d);
 }
 
+// ── Pictures on a room wall
+// EN: office.json rooms[].pictures = ["/path/a.png", ...] (up to 6) hangs framed pictures on that room's wall. The page only
+//     knows how many there are; /api/pic?room=&i= serves the files. Click one to see it large (click again or Esc to close).
+// KO: office.json rooms[].pictures = ["/경로/a.png", ...](최대 6장)을 그 방 벽에 액자로 건다. 화면은 장수만 알고 파일은
+//     /api/pic?room=&i= 가 준다. 누르면 크게 보이고, 다시 누르거나 Esc 로 닫는다.
+// JA: office.json の rooms[].pictures = ["/path/a.png", ...]（最大 6 枚）をその部屋の壁に額縁で掛ける。ページは枚数だけを
+//     知り、ファイルは /api/pic?room=&i= が返す。押すと大きく表示、もう一度押すか Esc で閉じる。
+function makePics(rid, n, v) {
+  const el = document.createElement('div'); el.className = 'pics';
+  for (let i = 0; i < n; i++) {
+    const im = document.createElement('img'); im.className = 'wpic'; im.alt = ''; im.loading = 'lazy'; im.tabIndex = 0;
+    im.src = `api/pic?room=${encodeURIComponent(rid)}&i=${i}&v=${v || 0}`;   // v changes when a file is replaced
+    im.addEventListener('error', () => im.remove());
+    el.append(im);
+  }
+  const open = (im) => {
+    document.getElementById('picview')?.remove();
+    const v = document.createElement('div'); v.id = 'picview'; v.tabIndex = -1;
+    const big = document.createElement('img'); big.alt = ''; big.src = im.src; v.append(big);
+    const close = () => v.remove();
+    v.addEventListener('click', close);
+    v.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+    document.body.append(v); v.focus({ preventScroll: true });
+  };
+  el.addEventListener('click', (e) => { const im = e.target.closest('img.wpic'); if (im) { e.stopPropagation(); open(im); } });
+  el.addEventListener('keydown', (e) => { const im = e.target.closest('img.wpic'); if (im && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(im); } });
+  return el;
+}
 // ── Nyan City tower windows (city.js): one window per cat, in floor order (top floor first), coloured by the same "?" / "!" logic.
 function cityFeed(d) {
   if (!window.NyanCity) return;
@@ -902,7 +947,7 @@ function showBanner(msg) {
 const sheet = $('#sheet'), back = $('#sheet-back');
 const POPUPS = ['#sys', '#away', '#settings', '#offduty', '#meet', '#linkpop'];
 // The dim backdrop stays while any popup is open (the sheet can sit on top of the chat popup).
-function backSync() { back.hidden = sheet.hidden && !chat && POPUPS.every((p) => $(p).hidden); }
+function backSync() { back.hidden = sheet.hidden && !chat && POPUPS.every((p) => $(p).hidden || $(p).classList.contains('deskwin')); }   // a floating window (meeting.js) needs no backdrop
 sheet.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-dismiss]'); if (!b) return;
   b.disabled = true;
@@ -917,7 +962,7 @@ function showSheet(html, headLook) {
   sheet.querySelector('.close').addEventListener('click', closeSheet);
 }
 function closeSheet() { sheet.hidden = true; sheetOpen = null; backSync(); }
-back.addEventListener('click', () => (!sheet.hidden ? closeSheet() : chat ? closeChat() : !$('#sys').hidden ? closeSys() : !$('#away').hidden ? closeAway() : !$('#offduty').hidden ? closeOffDuty() : !$('#meet').hidden ? closeMeet() : !$('#linkpop').hidden ? closeLinkPop() : closeSettings()));
+back.addEventListener('click', () => (!sheet.hidden ? closeSheet() : chat ? closeChat() : !$('#sys').hidden ? closeSys() : !$('#away').hidden ? closeAway() : !$('#offduty').hidden ? closeOffDuty() : !$('#meet').hidden && !$('#meet').classList.contains('deskwin') ? closeMeet() : !$('#linkpop').hidden ? closeLinkPop() : closeSettings()));
 $('#sys-close').addEventListener('click', closeSys);
 // While the chat popup is open, Esc belongs to the terminal (it interrupts Claude), so it doesn't close anything.
 // With nothing open, Esc goes back to the city.
@@ -1136,9 +1181,9 @@ function renderSettings() {
     <fieldset><legend>${esc(t('set_wx'))}</legend>${['auto', 'seoul', 'tokyo', 'paris', 'nyc', 'london', 'rome', 'la', 'chicago', 'off'].filter((v) => v === 'auto' || v === 'off' || !NC.PLACES || NC.PLACES[v]).map((v) => opt('wx', v, NC.weatherMode(), t(v === 'auto' || v === 'off' ? 'wxo_' + v : 'wxp_' + v))).join('')}<p class="snote">${esc(t('set_wxNote'))}</p></fieldset>` : ''}
     ${applyMsg ? `<p class="s-applied err" role="status">${esc(applyMsg.text)}</p>` : ''}
     <h3 class="sgroup">${esc(t('sg_device'))}</h3>
-    <fieldset><legend>${esc(t('set_appIcon'))}</legend>${['auto', ...SPECIES].map((v) => opt('appicon', v, appIconPick(), t('ai_' + v))).join('')}<p class="snote">${esc(t('set_appIconNote'))}</p></fieldset>
+    <fieldset><legend>${esc(t('set_appIcon'))}</legend>${['auto', ...SPECIES.filter((v) => !NO_ICON.includes(v))].map((v) => opt('appicon', v, appIconPick(), t('ai_' + v))).join('')}<p class="snote">${esc(t('set_appIconNote'))}</p></fieldset>
     <fieldset><legend>${esc(t('set_art'))}</legend>${opt('art', 1, artScale, t('set_art1'))}${opt('art', 2, artScale, t('set_art2'))}${opt('art', 4, artScale, t('set_art4'))}</fieldset>
-    <fieldset><legend>${esc(t('set_font'))}</legend>${opt('font', 'pixel-s', fontMode, t('set_fps'))}${opt('font', 'pixel-l', fontMode, t('set_fpl'))}${opt('font', 'smooth', fontMode, t('set_fsm'))}</fieldset>
+    <fieldset><legend>${esc(t('set_font'))}</legend>${opt('font', 'pixel', fontMode, t('set_fpx'))}${opt('font', 'smooth', fontMode, t('set_fsm'))}</fieldset>
     <fieldset><legend>${esc(t('set_tsize'))}</legend>${TEXT_SIZES.map((v) => opt('tsize', v, textSize, t('ts_' + v))).join('')}<p class="snote">${esc(t('set_tsizeNote'))}</p></fieldset>
     <fieldset><legend>${esc(t('set_width'))}</legend>${opt('owidth', 'narrow', officeWidth, t('set_wN'))}${opt('owidth', 'medium', officeWidth, t('set_wM'))}${opt('owidth', 'wide', officeWidth, t('set_wW'))}<p class="snote">${esc(t('set_widthNote'))}</p></fieldset>
     ${!isPhone() && officeSlack ? `<fieldset><legend>${esc(t('set_pos'))}</legend>${OFFICE_POS.map((v) => opt('opos', v, officePos, t('pos_' + v))).join('')}<p class="snote">${esc(t('set_posNote'))}</p></fieldset>` : ''}
@@ -1280,7 +1325,7 @@ $('#settings-body').addEventListener('change', (e) => {
   const el = e.target;
   if (el.name === 'species') { ls('mw.species', el.value); setSpecies(el.value); uiThemePush(); }
   if (el.name === 'appicon') { ls('mw.appIcon', el.value); applyAppIcon(); }
-  if (el.name === 'art') { artScale = +el.value; ls('mw.art', String(artScale)); roomSig = ''; if (data) render(data); if (chat) paint($('#chat-face'), (g) => S.drawHead(g, lookOf(data?.agents.find((a) => a.id === chat.id) || { id: chat.id, kind: chat.kind }))); }
+  if (el.name === 'art') { artScale = +el.value; ls('mw.art', String(artScale)); S.setArt(artScale); if (window.NyanCity && NyanCity.redraw) NyanCity.redraw(); roomSig = ''; if (data) render(data); if (chat) paint($('#chat-face'), (g) => S.drawHead(g, lookOf(data?.agents.find((a) => a.id === chat.id) || { id: chat.id, kind: chat.kind }))); }
   if (el.name === 'font') { fontMode = el.value; ls('mw.font', fontMode); applyFont(); textChanged(); }
   if (el.name === 'tsize') { textSize = el.value; ls('mw.textSize', textSize); applyTextSize(); textChanged(); }
   if (el.name === 'opos') { officePos = el.value; ls('mw.officePos', officePos); applyOfficePos(); layoutOffice(); }
@@ -1364,22 +1409,29 @@ function setSpecies(v) {
 //     変わるとオフィスを描き直す。
 let spShown = species;
 const cityAutoClear = () => { ls('mw.cityPrev', ''); };
+const CITY_OF = { ocean: 'ocean', toy: 'toytown' };   // casts with a city of their own: Aquaffice → Aqua City, Toyffice → Toy Town
 function cityFollowSpecies(from, to) {
   const NC = window.NyanCity;
-  if (CHAT_ONLY || !NC || !NC.THEMES.ocean || from === to) return;
-  if (to === 'ocean' && NC.themeId() !== 'ocean') { const prev = NC.themeId(); NC.setTheme('ocean'); ls('mw.cityPrev', prev); }
-  else if (from === 'ocean' && to !== 'ocean') {
+  if (CHAT_ONLY || !NC || from === to) return;
+  const own = CITY_OF[to], was = CITY_OF[from];
+  if (own && NC.THEMES[own]) {
+    if (NC.themeId() === own) return;
+    const keep = was && NC.themeId() === was ? ls('mw.cityPrev') : '';   // from one own city straight to another: keep the first memory
+    const prev = keep || NC.themeId();
+    NC.setTheme(own); ls('mw.cityPrev', prev);
+  } else if (was) {
     const prev = ls('mw.cityPrev');
-    if (prev && NC.themeId() === 'ocean' && NC.THEMES[prev]) NC.setTheme(prev);
+    if (prev && NC.themeId() === was && NC.THEMES[prev]) NC.setTheme(prev);
     cityAutoClear();
   }
 }
 function cityThemeChanged() { roomSig = ''; if (data) render(data); }
 // ── App icon (per device): the tab icon, apple-touch-icon and manifest follow the pick ('auto' = the office animals).
 //    A home-screen icon is copied when it is added, so a change shows there only after adding it again.
-const appIconPick = () => { const v = ls('mw.appIcon'); return v === 'auto' || SPECIES.includes(v) ? v : 'auto'; };
+const NO_ICON = ['toy'];   // casts without their own icon files yet: they keep the cat icon
+const appIconPick = () => { const v = ls('mw.appIcon'); return v === 'auto' || (SPECIES.includes(v) && !NO_ICON.includes(v)) ? v : 'auto'; };
 function applyAppIcon() {
-  const pick = appIconPick(), sp = pick === 'auto' ? species : pick, suf = sp === 'cat' ? '' : '-' + sp;
+  const pick = appIconPick(), sp0 = pick === 'auto' ? species : pick, sp = NO_ICON.includes(sp0) ? 'cat' : sp0, suf = sp === 'cat' ? '' : '-' + sp;
   const set = (sel, href) => { const el = document.querySelector(sel); if (el && el.getAttribute('href') !== href) el.setAttribute('href', href); };
   set('link[rel="icon"]', `icons/favicon-32${suf}.png`);
   set('link[rel="apple-touch-icon"]', `icons/icon-180${suf}.png`);
@@ -1517,7 +1569,7 @@ function layoutOffice() {
 let officeSlack = false;
 addEventListener('resize', () => { clearTimeout(layoutOffice.t); layoutOffice.t = setTimeout(layoutOffice, 120); });
 // The header can wrap to two lines (and text size changes it): keep the centring right.
-if (!CHAT_ONLY && window.ResizeObserver) { let hh = 0; new ResizeObserver(() => { const h = $('.top').offsetHeight; if (h !== hh) { hh = h; layoutOffice(); } }).observe($('.top')); }
+if (!CHAT_ONLY && window.ResizeObserver) { let hh = 0; new ResizeObserver(() => { const h = $('.top').offsetHeight; if (h !== hh) { hh = h; document.documentElement.style.setProperty('--top-h', h + 'px'); layoutOffice(); } }).observe($('.top')); }
 
 // ── Minimap scrollbar ──
 // EN: Replaces the page scrollbar (hidden in style.css). A strip on the right edge with a miniature of the building:
@@ -1672,16 +1724,10 @@ function mmUp(e) {
   mmShow();
 }
 
-// ── Floor shortcuts: header button, ★ favourites, number keys ──
-// EN: The floors button opens a short list of floors; tap one to scroll there, ★ pins it. Pinned floors show as chips
-//     next to the button on wide screens (inside the list on phones). Keys 1–9 jump to that floor number on desktop.
-//     Pins are saved per device (mw.favFloors).
-// KO: 층 단추를 누르면 층 목록이 열리고, 누르면 그 층으로 가고 ★ 로 고정한다. 고정한 층은 넓은 화면에서 단추 옆 칩으로,
-//     폰에서는 목록 안에 보인다. 데스크톱에서는 숫자 키 1–9 로 그 번호의 층으로 간다. 고정은 기기마다 저장(mw.favFloors).
-// JA: フロアボタンでフロア一覧が開き、押すとそこへ移動、★ で固定。固定したフロアは広い画面ではボタン横のチップに、
-//     スマホでは一覧の中に出る。デスクトップでは数字キー 1–9 でその番号のフロアへ。固定は端末ごとに保存（mw.favFloors）。
-let favFloors = [];
-try { favFloors = JSON.parse(ls('mw.favFloors') || '[]'); if (!Array.isArray(favFloors)) favFloors = []; } catch { favFloors = []; }
+// ── Floor shortcuts: header button, number keys ──
+// EN: The floors button opens a short list of floors; tap one to scroll there. Keys 1–9 jump to that floor number on desktop.
+// KO: 층 단추를 누르면 층 목록이 열리고, 누르면 그 층으로 간다. 데스크톱에서는 숫자 키 1–9 로 그 번호의 층으로 간다.
+// JA: フロアボタンでフロア一覧が開き、押すとそこへ移動。デスクトップでは数字キー 1–9 でその番号のフロアへ。
 function jumpFloor(id) {
   const st = storeyEl(id);
   if (!st) return;
@@ -1690,26 +1736,54 @@ function jumpFloor(id) {
   st.classList.remove('flash'); void st.offsetWidth; st.classList.add('flash');
   mmShow();
 }
-function toggleFav(id) {
-  favFloors = favFloors.includes(id) ? favFloors.filter((x) => x !== id) : [...favFloors, id];
-  ls('mw.favFloors', JSON.stringify(favFloors));
-  renderFavs(); if (!$('#fpop').hidden) renderFpop();
-}
-const favList = () => floors.filter((f) => favFloors.includes(f.id));
-function renderFavs() {
-  const box = $('#fav-chips');
-  if (!box) return;
-  box.innerHTML = favList().map((f) => `<button type="button" class="fchip" data-jump="${esc(f.id)}" title="${esc(`${floorNo(f)} · ${floorName(f)}`)}">${floorNo(f)}</button>`).join('');
-}
 function renderFpop() {
   const pop = $('#fpop');
   const cats = (f) => (data?.agents || []).filter((a) => f.rooms.includes(a.room)).length;
-  const favs = favList();
   pop.innerHTML = `<div class="fp-head">${esc(t('floors'))}</div>` +
-    `<div class="fp-pins">${favs.length ? favs.map((f) => `<button type="button" class="fchip" data-jump="${esc(f.id)}">${floorNo(f)}</button>`).join('') : `<span class="fp-none">${esc(t('fl_none'))}</span>`}</div>` +
-    floors.map((f) => { const on = favFloors.includes(f.id), lb = `${floorNo(f)}`;
-      return `<div class="frow"><button type="button" class="fgo" data-jump="${esc(f.id)}" aria-label="${esc(t('fl_go', { f: lb + ' · ' + floorName(f) }))}"><b>${lb}</b><span class="fnm">${esc(floorName(f))}</span><span class="fct">${esc(t('fl_cats', { n: cats(f) }))}</span></button>` +
-        `<button type="button" class="fstar${on ? ' on' : ''}" data-star="${esc(f.id)}" aria-pressed="${on}" aria-label="${esc(t(on ? 'fl_unpin' : 'fl_pin', { f: lb }))}">${on ? '★' : '☆'}</button></div>`; }).join('');
+    floors.map((f) => { const lb = `${floorNo(f)}`;
+      return `<div class="frow"><button type="button" class="fgo" data-jump="${esc(f.id)}" aria-label="${esc(t('fl_go', { f: lb + ' · ' + floorName(f) }))}"><b>${lb}</b><span class="fnm">${esc(floorName(f))}</span><span class="fct">${esc(t('fl_cats', { n: cats(f) }))}</span></button></div>`; }).join('');
+}
+// ── Favourite agents: faces pinned at the top of the office ──
+// EN: Pin an agent from its menu (right-click / long-press → ★). Its face stays in a row under the header, with a dot for
+//     its state; tap the face to open its chat, right-click / long-press it for the same menu. Saved in office.json
+//     (agents.<session>.fav, edit op agent_set), so every device shows the same faces.
+// KO: 에이전트 메뉴(오른쪽 클릭·길게 누르기 → ★)에서 고정한다. 얼굴이 제목줄 아래에 계속 보이고 점으로 상태를 알린다.
+//     얼굴을 누르면 대화창이 열리고, 오른쪽 클릭·길게 누르면 같은 메뉴가 나온다. office.json 에 저장(agents.<세션>.fav,
+//     agent_set)하므로 모든 기기에 같은 얼굴이 보인다.
+// JA: エージェントのメニュー（右クリック・長押し → ★）で固定。顔がヘッダーの下に並び、点で状態を示す。
+//     顔を押すとチャットが開き、右クリック・長押しで同じメニュー。office.json に保存（agents.<セッション>.fav、agent_set）
+//     するので、どの端末でも同じ顔が並ぶ。
+try { localStorage.removeItem('mw.favFloors'); } catch {}   // the old floor pins are gone
+const isFav = (id) => !!(data?.agents || []).find((a) => a.id === id)?.fav;
+function toggleFav(id) { return officeEdit('agent_set', { session: id, fav: !isFav(id) }); }
+// The first version kept the pins per device (mw.favAgents): hand them to the server once, then forget them.
+let favMoved = false;
+async function favMigrate() {
+  if (favMoved || !data || data.demo || typeof officeEdit !== 'function') return;
+  favMoved = true;
+  let old = [];
+  try { old = JSON.parse(ls('mw.favAgents') || '[]'); } catch { old = []; }
+  if (!Array.isArray(old) || !old.length) return;
+  for (const id of old) if (data.agents.some((a) => a.id === id && !a.fav)) await api('api/office/edit', { op: 'agent_set', session: id, fav: true }).catch(() => null);
+  try { localStorage.removeItem('mw.favAgents'); } catch {}
+}
+const favFaces = {};
+function favFace(a) {
+  const lk = lookOf(a), key = JSON.stringify(lk) + '|' + (ls('mw.species') || '') + '|' + artScale;
+  if (favFaces[a.id]?.key !== key) { const cv = canvas('', 16, 11); paint(cv, (g) => S.drawHead(g, lk)); favFaces[a.id] = { key, url: cv.toDataURL() }; }
+  return favFaces[a.id].url;
+}
+let favSig = null;
+function renderFavs() {
+  const box = $('#fav-bar');
+  if (!box || CHAT_ONLY) return;
+  favMigrate();
+  const html = (data?.agents || []).filter((a) => a.fav).map((a) => {
+    const nd = need(a), st = nd === 'ask' ? 'ask' : nd === 'report' ? 'report' : a.state;
+    return `<button type="button" class="favface" data-id="${esc(a.id)}" data-st="${esc(st)}" title="${esc(`${a.name} · ${stateLine(a)}`)}" aria-label="${esc(`${a.name} · ${stateLine(a)}`)}"><img src="${favFace(a)}" alt="" draggable="false" /><i class="fdot" aria-hidden="true"></i></button>`;
+  }).join('');
+  if (html === favSig) return;
+  favSig = html; box.innerHTML = html; box.parentElement.hidden = !html;
 }
 function openFpop() { renderFpop(); $('#fpop').hidden = false; $('#floors-btn').setAttribute('aria-expanded', 'true'); }
 function closeFpop() { if ($('#fpop').hidden) return false; $('#fpop').hidden = true; $('#floors-btn').setAttribute('aria-expanded', 'false'); return true; }
@@ -1717,9 +1791,9 @@ if (!CHAT_ONLY) {
   $('#floors-btn').addEventListener('click', (e) => { e.stopPropagation(); $('#fpop').hidden ? openFpop() : closeFpop(); });
   document.addEventListener('click', (e) => {
     const j = e.target.closest('[data-jump]');
-    if (j && (j.closest('#fpop') || j.closest('#fav-chips'))) { jumpFloor(j.dataset.jump); closeFpop(); return; }
-    const s = e.target.closest('[data-star]');
-    if (s && s.closest('#fpop')) { toggleFav(s.dataset.star); return; }
+    if (j && j.closest('#fpop')) { jumpFloor(j.dataset.jump); closeFpop(); return; }
+    const fv = e.target.closest('#fav-bar .favface');
+    if (fv) { closeFpop(); pick(fv.dataset.id); return; }
     if (!e.target.closest('#fpop')) closeFpop();
   });
   document.addEventListener('keydown', (e) => {

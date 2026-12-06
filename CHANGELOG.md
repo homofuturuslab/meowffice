@@ -1,6 +1,28 @@
 # Changelog
 
-## Unreleased
+## v0.3.0 — 2026-12-06
+
+- New office, **Toyffice**: toy figures, wind-up robots, teddy bears, rubber ducks, piggy banks, sock monkeys, patchwork bunnies and block buddies (Settings → Office animals).
+- Four more places outside: **Cairo**, the **Amazon rainforest**, the **Savanna** and **Toy Town** (Settings → City theme).
+- The 4× pixel-art setting is now **HD**: the same sprites with smooth edges, rounded corners, a thinner tinted outline and light shading, rounder eyes, and small details drawn at full resolution: a collar, a striped tie and a chest pocket on the shirt, a square mug on the desk. Cats also get a softer head outline, rounder ear tips, whiskers and finer tabby stripes on the forehead and cheeks. Pick it in Settings → Pixel art; 1× and 2× keep their look.
+- Tabby cats now come with one of four forehead patterns (or none), and tabbies have stripes on their back when they sleep.
+- When it rains in Nyan City, the pedestrians carry umbrellas or wear hooded raincoats with rain boots.
+- New **Christmas town** theme, "Merry Meowffice" (Settings → City theme): a snowy Christmas town where the office itself is a giant decorated fir with rows of little windows under its boughs and a door in the trunk, Santa's sleigh crossing the sky behind a red-nosed reindeer, and strings of lights in every room. While it is on, the animals dress up (Santa hats and suits, antlers with a red nose, elf outfits, scarves) and the concierge is Santa.
+- The HD setting also redraws the Christmas tree office and the town tree at full resolution.
+- **Favourite agents**: pin an agent from its menu (★) and its face stays in a strip at the top of the office, with a dot for its state; click it to open the chat. Favourites are saved in `office.json`, so every device shows the same ones. They replace the pinned floors; the floor list and the 1–9 keys stay.
+- **Accessories**: each agent can wear glasses, hats, bows, headphones and more (agent menu → Accessories).
+- **Pictures on the wall**: list image files under a room in `office.json` (`"pictures": ["~/a.png", …]`, up to 6) and they hang on that room's wall. Only the listed files are served.
+- **Tokens left**: the battery key in the chat now shows the agent's usage limits as bars without leaving the bubble view (it still types `/usage` into the agent's terminal and closes that screen again).
+- On a desktop the meeting room is a window like the chat windows: move, resize, minimise, tile and cascade it with the others.
+- Images in an agy reply (a `file://` link or a path to an existing image) show as pictures in the chat; the picture viewer has previous / next.
+- On Android the chat's picture button asks "Take a photo / Choose pictures".
+- The exercise poses (jumping jacks, stretch, yoga, push-up) have arms that grow from the shoulders.
+- Fixed: chat pictures were downloaded again on every redraw and could fail to show; they may now be cached for 10 minutes.
+- Fixed: on a busy machine an agy chat could flip to "no conversation" when `ps` or `lsof` timed out; the last known conversation is kept. On Linux the conversation is found through `/proc` (no `lsof` needed).
+- Fixed: a short network drop on a phone showed "connection lost"; it now takes 8 seconds of failures.
+- Fixed (Linux): restarting the systemd user service no longer kills the tmux server it started (`KillMode=process`).
+- Windows: an agy started without `--conversation` is now matched to its conversation (the lock it holds in `presence\` and the folder it runs in), so its chat view works; image paths such as `C:\....png` in its replies show as pictures.
+- Fixed: a chat window opened on a plain shell kept the chat button hidden after Claude Code or agy was started in that session; the button now appears (and hides again when the agent quits) without reopening the window.
 
 ## v0.2.0 — 2026-12-04
 

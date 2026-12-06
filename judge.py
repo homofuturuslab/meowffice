@@ -344,7 +344,8 @@ class Collector:
                 "canSleep": can_sleep(meta),
                 "settings": _settings(meta),
                 "model": _agent_model(j),
-                "look": {k: meta[k] for k in ("fur", "outfit", "animal") if meta.get(k)},
+                "look": {k: meta[k] for k in ("fur", "outfit", "animal", "acc") if meta.get(k)},
+                "fav": meta.get("fav") is True,
                 "note": _note(notes, name),
             })
             if j.get("decision"):
@@ -364,7 +365,8 @@ class Collector:
                     "kind": meta.get("kind") or self.last_kind.get(key) or "claude",
                     "state": "sleep", "why": W("Configured, but no tmux session", "설정에 있고 tmux 세션 없음", "設定にあるが tmux セッションなし"),
                     "tool": "", "since": self.last_live.get(key, 0), "lastUser": "", "remote": "", "guest": False,
-                    "look": {k: meta[k] for k in ("fur", "outfit", "animal") if meta.get(k)},
+                    "look": {k: meta[k] for k in ("fur", "outfit", "animal", "acc") if meta.get(k)},
+                    "fav": meta.get("fav") is True,
                     "canWake": bool(wake_of(meta)),
                     "settings": _settings(meta),
                 })

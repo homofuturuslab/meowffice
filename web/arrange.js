@@ -180,6 +180,8 @@ addEventListener('keydown', (e) => {
 // ── What was clicked / 누른 대상 / 押した対象 ──
 function ctxTarget(el) {
   const office = $('#office');
+  const fv = !CHAT_ONLY && el && el.closest ? el.closest('#fav-bar .favface[data-id]') : null;   // a pinned face in the header: the agent's own menu
+  if (fv) return { kind: 'agent', id: fv.dataset.id, el: fv };
   if (CHAT_ONLY || !el || !office || !office.contains(el) || (window.NyanCity && NyanCity.isCity())) return null;
   const cell = el.closest('.cell[data-id]');
   if (cell) return { kind: 'agent', id: cell.dataset.id, el: cell };
@@ -221,11 +223,16 @@ function agentItems(a) {
   if (!live && a.canWake) items.push({ label: t('cm_wake'), act: () => wakeAgent(a) });
   if (live && a.canSleep) items.push({ label: t('cm_sleep'), act: () => sleepAgent(a) });
   if (chatWins.has(a.id)) items.push({ label: t('cm_closeWin'), act: () => closeChatWin(a.id) });   // desktop chat window (also a minimised one)
-  items.push({ label: t('cm_info'), act: () => openAgent(a.id) }, { sep: true },
+  items.push({ label: t('cm_info'), act: () => openAgent(a.id) }, { label: t(a.fav ? 'cm_unpin' : 'cm_pin'), act: () => toggleFav(a.id) }, { sep: true },
     { label: t('cm_rename'), act: async () => { const v = await askText(t('dlg_rename', { name: a.name }), a.name === a.id ? '' : a.name, t('dlg_renameHint')); if (v !== null && v.trim() !== (a.name === a.id ? '' : a.name)) set({ name: v.trim() === a.id ? '' : v.trim() }); } },
     { label: t('cm_role'), act: async () => { const v = await askText(t('dlg_role', { name: a.name }), roleOf(a)); if (v !== null && v.trim() !== roleOf(a)) set({ role: v.trim() }); } },
     { label: t('cm_outfit'), sub: () => [{ label: t('cm_none'), check: !cfgLook.outfit, act: () => set({ outfit: '' }) },
       ...S.OUTFITS.map((o) => ({ label: t('wear_' + o), check: cfgLook.outfit === o, act: () => set({ outfit: o }) }))] });
+  // Accessories: one per slot (eyes, head, neck); picking another in the same slot replaces it, picking it again takes it off.
+  const accNow = Array.isArray(cfgLook.acc) ? cfgLook.acc.filter((k) => S.ACC[k]) : [];
+  const accSet = (k) => set({ acc: accNow.includes(k) ? accNow.filter((x) => x !== k) : accNow.filter((x) => S.ACC[x] !== S.ACC[k]).concat(k) });
+  items.push({ label: t('cm_acc'), sub: () => [{ label: t('cm_none'), check: !accNow.length, act: () => set({ acc: [] }) },
+    ...['eyes', 'head', 'neck'].flatMap((sl) => [{ sep: true }, ...S.ACC_KEYS.filter((k) => S.ACC[k] === sl).map((k) => ({ label: t('acc_' + k), check: accNow.includes(k), act: () => accSet(k) }))])] });
   if (lk.animal === 'cat') items.push({ label: t('cm_fur'), sub: () => choose('fur', S.FUR_KEYS, (k) => t('fur_' + k), lk.furKey) });
   else if (lk.animal === 'dog') items.push({ label: t('cm_breed'), sub: () => choose('fur', S.DOG_KEYS, (k) => t('dog_' + k), lk.furKey) });
   if (S.animalsFor(species).length) items.push({ label: t('cm_animal'), sub: () => choose('animal', S.animalsFor(species), (k) => t('an_' + k), lk.animal) });
@@ -349,7 +356,7 @@ function roomItems(r) {
 }
 function floorItems(f) {
   // Indexes are among the floors in office.json (the lobby is not one); a floor moves only within its own kind.
-  const mine = floors.filter((x) => !x.fixed), i = mine.indexOf(f), fav = favFloors.includes(f.id), b = !!f.basement;
+  const mine = floors.filter((x) => !x.fixed), i = mine.indexOf(f), b = !!f.basement;
   const same = (x) => x && !!x.basement === b;
   return [
     { label: t('cm_renameFloor'), act: async () => { const cur = tx(f.name); const v = await askText(t('dlg_rename', { name: floorLabel(f) }), cur, t('dlg_floorHint')); if (v !== null && v.trim() !== cur) officeEdit('floor_set', { id: f.id, name: v.trim() }); } },
@@ -358,7 +365,6 @@ function floorItems(f) {
     { label: t('cm_addAbove'), act: addFloorAt(i, b) },
     { label: t('cm_addBelow'), act: addFloorAt(i + 1, b) },
     { label: t(b ? 'cm_toGround' : 'cm_toBasement'), act: () => officeEdit('floor_move', { id: f.id, to_index: mine.filter((x) => x !== f && !x.basement).length, basement: !b }) },
-    { label: t(fav ? 'cm_unpin' : 'cm_pin'), act: () => toggleFav(f.id) },
     { sep: true },
     { label: t('cm_delFloor'), danger: true, act: async () => { if (await askSure(t('cf_delFloor', { name: floorLabel(f) }), t('dlg_delete'))) officeEdit('floor_remove', { id: f.id }); } },
   ];

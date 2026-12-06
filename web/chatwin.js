@@ -100,6 +100,7 @@ function openChatWin(a, mode) {
 // Ask the window to close itself (so it can tidy up: resize reset, timers); remove it in any case shortly after.
 function closeChatWin(id) {
   const w = chatWins.get(id); if (!w) return;
+  if (w.close) { w.close(); return; }   // not an iframe window (the meeting room, meeting.js): it closes itself
   chatWins.delete(id);
   clearTimeout(w.animT);
   cwChips();
@@ -111,7 +112,7 @@ function closeChatWin(id) {
 }
 function cwSave(w) {
   const b = w.el;
-  ls('mw.chatwin', JSON.stringify({ x: b.offsetLeft, y: b.offsetTop, w: b.offsetWidth, h: b.offsetHeight }));
+  ls(w.key || 'mw.chatwin', JSON.stringify({ x: b.offsetLeft, y: b.offsetTop, w: b.offsetWidth, h: b.offsetHeight }));
 }
 // While dragging or resizing, no iframe may swallow the mouse.
 const cwBusy = (on) => cwBox().classList.toggle('busy', on);
@@ -195,7 +196,7 @@ if (CHAT_ONLY) {
     else if (m.chatWin === 'lang') setLang(m.lang);
     else if (m.chatWin === 'species') setSpecies(m.species);
     else if (m.chatWin === 'text') {
-      if (['pixel-s', 'pixel-l', 'smooth'].includes(m.font)) { fontMode = m.font; applyFont(); }
+      if (FONT_MODES.includes(m.font)) { fontMode = m.font; applyFont(); }
       if (TEXT_SIZES.includes(m.size)) { textSize = m.size; applyTextSize(); }
     }
     else if (m.chatWin === 'theme') { if (m.theme) document.documentElement.dataset.theme = m.theme; else delete document.documentElement.dataset.theme; }
@@ -317,13 +318,15 @@ function cwArrange(kind) {
     const cw = Math.max(MW, Math.floor((right - left) / cols)), ch = Math.max(MH, Math.floor((bottom - top) / rows));
     list.forEach((w, i) => {
       const r = Math.floor(i / cols), c = i % cols;
-      Object.assign(w.el.style, { left: Math.min(left + c * cw, right - cw) + 'px', top: Math.min(top + r * ch, bottom - ch) + 'px', width: cw - 4 + 'px', height: ch - 4 + 'px' });
+      const e = w.ear || 0;   // a window whose ears stick out above its box (the meeting room) sits lower by that strip
+      Object.assign(w.el.style, { left: Math.min(left + c * cw, right - cw) + 'px', top: Math.min(top + r * ch, bottom - ch) + e + 'px', width: cw - 4 + 'px', height: ch - 4 - e + 'px' });
     });
   } else {
     const { w: sw, h: sh } = cwSize();
     const w = Math.min(sw, right - left - CW_STEP * (list.length - 1)), h = Math.min(sh, bottom - top - CW_STEP * (list.length - 1));
     list.forEach((win, i) => {
-      Object.assign(win.el.style, { left: left + i * CW_STEP + 'px', top: top + i * CW_STEP + 'px', width: Math.max(MW, w) + 'px', height: Math.max(MH, h) + 'px' });
+      const e = win.ear || 0;
+      Object.assign(win.el.style, { left: left + i * CW_STEP + 'px', top: top + i * CW_STEP + e + 'px', width: Math.max(MW, w) + 'px', height: Math.max(MH, h) - e + 'px' });
       cwFront(win, false);
     });
   }

@@ -100,7 +100,9 @@ detections.
 
 6. **Reading states from the screen** (`judge.py`) assumes the Claude Code screen looks the same as on macOS. Idle
    after a reply was right; working, permission prompts and errors were not checked yet.
-7. **agy / Antigravity sessions**: matched only when started with `--conversation <id>` (there is no `lsof`).
+7. **agy / Antigravity sessions**: without `lsof`, an agy started without `--conversation <id>` is matched by the
+   byte-range lock it holds on `presence\<id>.lock` and the folder named for it in `cache\last_conversations.json`
+   (or the only held lock when one agy runs). Checked with one agy; two agy sessions in the same folder are not.
 8. **`--install` restart**: the Startup script is not restarted if the server stops.
 9. The Homebrew formula is not adapted to Windows.
 

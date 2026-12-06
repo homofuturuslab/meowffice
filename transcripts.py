@@ -610,27 +610,135 @@ def _pb_time(meta) -> str:
 
 
 _agy_conv: dict = {}   # agy pid -> (checked at, conversation id or None)
+_agy_seen: dict = {}   # tmux session -> (asked at, conversation id or None): the answer is reused for 4 s
+_agy_last: dict = {}   # tmux session -> conversation id last seen, for rounds where ps or lsof times out
 
 
 def agy_conversation(tmux: str) -> str | None:
     """The conversation id of the agy running in that session: `agy --conversation <id>`, or, for an agy started
     without one (a new conversation), the conversations/<id>.db file it has open (there is none until its first message)."""
+    hit = _agy_seen.get(tmux)
+    if hit and time.time() - hit[0] < 4:      # each open chat asks every 1.5 s; ps is slow on a busy machine
+        return hit[1]
+    conv = _agy_conversation(tmux)
+    if len(_agy_seen) > 64:
+        _agy_seen.clear()
+    _agy_seen[tmux] = (time.time(), conv)
+    return conv
+
+
+_AGY_OPEN = re.compile(r"(?:conversations/([0-9a-f-]{36})\.db|presence/([0-9a-f-]{36})\.lock)\b")
+
+
+def _agy_open_db(pid: str) -> str | None:
+    """The conversation a running agy is in, from the files it holds open: conversations/<id>.db (macOS) or
+    presence/<id>.lock (Linux keeps only the lock open). Linux: read /proc/<pid>/fd (lsof is often not installed);
+    elsewhere ask lsof."""
+    fd = f"/proc/{pid}/fd"
+    if os.path.isdir(fd):
+        try:
+            names = os.listdir(fd)
+        except OSError:
+            return None
+        for n in names:
+            try:
+                m = _AGY_OPEN.search(os.readlink(os.path.join(fd, n)))
+            except OSError:
+                continue
+            if m:
+                return m.group(1) or m.group(2)
+        return None
+    out = tmux_io.cmd("lsof", "-p", pid, timeout=5).stdout
+    m = re.search(r"conversations/([0-9a-f-]{36})\.db\b", out) or _AGY_OPEN.search(out)
+    return (m.group(1) or (m.group(2) if m.lastindex and m.lastindex > 1 else None)) if m else None
+
+
+_agy_locks: dict = {"t": 0.0, "live": set()}
+
+
+def _agy_live_locks() -> set:
+    """Windows: ids of the conversations a running agy is in. agy keeps a byte-range lock on presence/<id>.lock while it
+    runs; the file stays behind when it quits, but then nobody holds the lock. Asked at most every 3 s."""
+    now = time.time()
+    if now - _agy_locks["t"] < 3:
+        return _agy_locks["live"]
+    import msvcrt
+    live = set()
+    try:
+        files = list((AGY_CONV.parent / "presence").glob("*.lock"))
+    except OSError:
+        files = []
+    for f in files:
+        if not re.fullmatch(r"[0-9a-f-]{36}", f.stem):
+            continue
+        try:
+            with open(f, "rb") as h:
+                try:
+                    msvcrt.locking(h.fileno(), msvcrt.LK_NBLCK, 1)
+                except OSError:
+                    live.add(f.stem)
+                    continue
+                msvcrt.locking(h.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            continue
+    _agy_locks.update(t=now, live=live)
+    return live
+
+
+def _agy_conversation_win(tmux: str, pid: str) -> str | None:
+    """Windows: `--conversation <id>` on the command line of a process below the pane; otherwise, for an agy started
+    without one, the conversation cache/last_conversations.json names for the pane's folder, if a running agy holds
+    its lock; or the only held lock when only one agy runs. None until its first message (no conversation yet)."""
+    import winsys
+    rows = winsys.cmdlines()
+    below = winsys.descendants(pid, rows)
+    for _pid, _pp, _exe, line in below:
+        m = re.search(r"--conversation[= ]([0-9a-f-]{36})", line)
+        if m:
+            _agy_last[tmux] = m.group(1)
+            return m.group(1)
+    if not any(exe.lower() == "agy.exe" for _p, _pp, exe, _l in below):
+        _agy_last.pop(tmux, None)
+        return None
+    live = _agy_live_locks()
+    conv = None
+    cwd = tmux_io.run("display-message", "-p", "-t", tmux_io.target(tmux), "#{pane_current_path}").stdout.strip()
+    try:
+        last = json.loads((AGY_CONV.parent / "cache" / "last_conversations.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        last = {}
+    if cwd and isinstance(last, dict):
+        want = os.path.normcase(os.path.normpath(cwd))
+        for folder, c in last.items():
+            if isinstance(folder, str) and os.path.normcase(os.path.normpath(folder)) == want and c in live:
+                conv = c
+                break
+    if not conv and len(live) == 1:
+        agy = {p for p, _pp, exe, _l in rows if exe.lower() == "agy.exe"}
+        tops = [p for p, pp, exe, _l in rows if exe.lower() == "agy.exe" and pp not in agy]
+        if len(tops) == 1:
+            conv = next(iter(live))
+    if conv:
+        _agy_last[tmux] = conv
+    return conv
+
+
+def _agy_conversation(tmux: str) -> str | None:
     pid = tmux_io.pane_pid(tmux)
     if not pid:
         return None
-    if os.name == "nt":         # no ps or lsof: only an agy started with --conversation <id> can be matched (draft)
-        import winsys
-        for _pid, _pp, _exe, line in winsys.descendants(pid, winsys.cmdlines()):
-            m = re.search(r"--conversation[= ]([0-9a-f-]{36})", line)
-            if m:
-                return m.group(1)
-        return None
+    if os.name == "nt":         # no ps or lsof: the command line, else the lock agy holds plus its folder
+        return _agy_conversation_win(tmux, pid)
     kids = []
-    for line in tmux_io.cmd("ps", "-axo", "pid=,ppid=,command=").stdout.splitlines():
+    ps = tmux_io.cmd("ps", "-axo", "pid=,ppid=,command=").stdout
+    if not ps.strip():          # ps timed out (busy machine): not "no agy here" — keep what we knew
+        return _agy_last.get(tmux)
+    for line in ps.splitlines():
         p = line.split(None, 2)
-        if len(p) == 3 and p[1] == pid:
+        if len(p) == 3 and (p[1] == pid or p[0] == pid):      # a child of the pane's shell, or the pane's own program
             m = re.search(r"--conversation[= ]([0-9a-f-]{36})", p[2])
             if m:
+                _agy_last[tmux] = m.group(1)
                 return m.group(1)
             if re.search(r"(^|/)agy(\s|$)", p[2]):
                 kids.append(p[0])
@@ -638,14 +746,51 @@ def agy_conversation(tmux: str) -> str | None:
     for k in kids:
         t, conv = _agy_conv.get(k, (0, None))
         if not conv and now - t > 5:           # lsof is slow: ask at most every 5 s until the file shows up
-            m = re.search(r"conversations/([0-9a-f-]{36})\.db\b", tmux_io.cmd("lsof", "-p", k, timeout=5).stdout)
-            conv = m.group(1) if m else None
+            conv = _agy_open_db(k)
             if len(_agy_conv) > 64:
                 _agy_conv.clear()
             _agy_conv[k] = (now, conv)
         if conv:
+            _agy_last[tmux] = conv
             return conv
+    if kids and tmux in _agy_last:      # agy is there but lsof did not answer this round
+        return _agy_last[tmux]
+    _agy_last.pop(tmux, None)
     return None
+
+
+# Images agy names in a reply: "[label](file:///abs/a.png)", or a bare /abs/a.png or ~/a.png. Files that exist are
+# shown as thumbnails under the text (at most 8 per reply); a markdown file link is reduced to its label.
+_AGY_LINK = re.compile(r"!?\[([^\]\n]*)\]\(\s*(?:file://)?((?:/|~/)[^)\n]+?)\s*\)")
+_AGY_PATH = re.compile(r"(?<![\w/~.])((?:~/|/)(?:[^\s\\`'\"()<>*]|\\ )+?\.(?:png|jpe?g|gif|webp))(?![\w/])", re.I)
+if os.name == "nt":   # Windows: C:\a\b.png, C:/a/b.png and file:///C:/a/b.png as well
+    _AGY_LINK = re.compile(r"!?\[([^\]\n]*)\]\(\s*(?:file:///?)?((?:/|~/|[A-Za-z]:[\\/])[^)\n]+?)\s*\)")
+    _AGY_PATH = re.compile(r"(?<![\w/~.\\])((?:~[\\/]|/|[A-Za-z]:[\\/])[^\s`'\"()<>*|?]+?\.(?:png|jpe?g|gif|webp))(?![\w/\\])", re.I)
+
+
+def _agy_images(t: str) -> tuple:
+    from urllib.parse import unquote
+    imgs: list = []
+
+    def add(raw: str) -> bool:
+        path = os.path.expanduser(unquote(raw).replace("\\ ", " ") if os.name != "nt" else unquote(raw))
+        if os.name == "nt" and re.match(r"/[A-Za-z]:[\\/]", path):   # file:///C:/x.png
+            path = path[1:]
+        if path in imgs:
+            return True
+        if len(imgs) < 8 and _img_allow(path):
+            imgs.append(path)
+            return True
+        return False
+
+    def link(m):
+        if Path(m.group(2)).suffix.lower() in IMG_EXT:
+            add(m.group(2))
+        return m.group(1) or Path(m.group(2)).name
+    t = _AGY_LINK.sub(link, t)
+    for m in _AGY_PATH.finditer(t):
+        add(m.group(1))
+    return t, imgs
 
 
 def agy_items(conv: str, limit: int = 150) -> list:
@@ -694,7 +839,11 @@ def agy_items(conv: str, limit: int = 150) -> list:
         elif stype == 15:
             t = first(".20.1").strip()
             if t:
-                items.append({"id": f"g{idx}", "role": "a", "kind": "text", "text": t[:8000], "ts": ts})
+                t, imgs = _agy_images(t)
+                it = {"id": f"g{idx}", "role": "a", "kind": "text", "text": t[:8000], "ts": ts}
+                if imgs:
+                    it["paths"] = imgs
+                items.append(it)
             last_tools = []
             name = ""
             for p, s in strs:

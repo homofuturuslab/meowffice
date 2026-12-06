@@ -45,8 +45,10 @@ async function meetLoad() {
 }
 function openMeet() {
   if (CHAT_ONLY) return;
+  { const w = chatWins.get(MEET_WIN); if (w) { if (w.min) cwRestore(w); else cwFront(w, false); return; } }   // already open (maybe minimised)
+  if (meet) return;
   $('#meet').style.setProperty('--fur', '#6b7f5c');
-  $('#meet').hidden = back.hidden = false;
+  $('#meet').hidden = false; meetWinPlace(); backSync();
   $('#meet-close').textContent = t('close');
   $('#meet-back').textContent = t('cm_back');
   meet = { list: null, view: 'home', past: null, sig: '', timer: setInterval(meetLoad, 2500) };
@@ -57,9 +59,73 @@ function openMeet() {
 function closeMeet() {
   if ($('#meet').hidden) return;
   clearInterval(meet?.timer); meet = null;
-  $('#meet').hidden = true; backSync();
+  $('#meet').hidden = true; meetWinDrop(); backSync();
 }
 $('#meet-close').addEventListener('click', closeMeet);
+// EN: Desktop (wide screen + mouse): the meeting room is one of the chat windows (chatwin.js) — the same list, so it
+//     shares their front/back order, Tile and Cascade, Close all, Esc and minimise ("_"; the recorder or the menu brings
+//     it back). No backdrop; drag the header to move it, any edge or corner to resize. Place and size are remembered
+//     per device (mw.meetwin). Phones keep the centred popup.
+// KO: 데스크톱(넓은 화면 + 마우스)에서 회의실은 대화창(chatwin.js)과 같은 목록에 든 창이다. 그래서 앞뒤 순서, 바둑판식·계단식,
+//     모두 닫기, Esc, 최소화("_", 녹음기나 메뉴로 다시 연다)를 똑같이 따른다. 뒤 배경을 가리지 않고, 머리띠를 끌어 옮기고
+//     가장자리·모서리로 크기를 바꾼다. 자리와 크기는 기기마다 기억한다(mw.meetwin). 폰은 가운데 팝업 그대로.
+// JA: デスクトップ（広い画面 + マウス）では会議室もチャット窓（chatwin.js）と同じ一覧に入る窓。前後関係、並べて・重ねて表示、
+//     すべて閉じる、Esc、最小化（「_」、録音機かメニューで戻す）を同じように扱う。背景を覆わず、ヘッダーのドラッグで移動、
+//     辺や角でサイズ変更。位置とサイズは端末ごとに記憶（mw.meetwin）。スマホは中央のポップアップのまま。
+const MEET_WIN = '\u0000meet', MEET_MIN = { w: 428, h: 340 }, MEET_EAR = 26;
+const meetHome = $('#meet').parentNode, meetNext = $('#meet').nextSibling;
+function meetWinPlace() {
+  const box = $('#meet');
+  if (!deskChat()) { meetWinDrop(); return; }
+  let r = null;
+  try { r = JSON.parse(ls('mw.meetwin') || 'null'); } catch { r = null; }
+  const W = innerWidth, H = innerHeight;
+  const w = Math.min(Math.max(MEET_MIN.w, r?.w || Math.min(560, W * 0.96)), W - 8), h = Math.min(Math.max(MEET_MIN.h, r?.h || Math.min(H * 0.8, 720)), H - 8);
+  const x = Math.min(Math.max(4, r?.x ?? (W - w) / 2), W - w - 4), y = Math.min(Math.max(MEET_EAR + 4, r?.y ?? (H - h) / 2), H - h - 4);
+  box.classList.add('deskwin', 'chatwin'); box.setAttribute('aria-modal', 'false');
+  Object.assign(box.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+  if (!box.querySelector('.cw-grip')) box.insertAdjacentHTML('beforeend', ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((d) => `<span class="cw-grip cw-${d}" data-dir="${d}" aria-hidden="true"></span>`).join(''));
+  const b = $('#meet-min'); b.hidden = false; b.innerHTML = ICO.min; b.title = t('cw_min'); b.setAttribute('aria-label', t('cw_min'));
+  cwBox().append(box);
+  // frame: a stand-in for the iframe the chat windows have (nothing to message or focus here).
+  const win = { id: MEET_WIN, el: box, frame: { contentWindow: null, focus() {}, blur() {} }, at: Date.now(), key: 'mw.meetwin', ear: MEET_EAR, close: closeMeet };
+  chatWins.set(MEET_WIN, win);
+  cwFront(win, false); setTimeout(cwBar, 0);
+}
+// Back to the plain popup element (closed, or a phone).
+function meetWinDrop() {
+  const box = $('#meet'), w = chatWins.get(MEET_WIN);
+  if (w) { chatWins.delete(MEET_WIN); clearTimeout(w.animT); if (cwLast === MEET_WIN) cwLast = cwTop()?.id || null; const next = cwTop(); if (next) cwFront(next, false); setTimeout(cwBar, 0); }
+  box.classList.remove('deskwin', 'chatwin', 'front', 'cw-min', 'cw-anim'); box.setAttribute('aria-modal', 'true'); $('#meet-min').hidden = true;
+  box.style.left = box.style.top = box.style.width = box.style.height = box.style.zIndex = box.style.transform = box.style.opacity = '';
+  if (box.parentNode !== meetHome) meetHome.insertBefore(box, meetNext);
+}
+$('#meet-min').addEventListener('click', () => cwMinimise(chatWins.get(MEET_WIN)));
+$('#meet').addEventListener('mousedown', (e) => {
+  const box = $('#meet'), win = chatWins.get(MEET_WIN);
+  if (!win) return;
+  cwFront(win, false);
+  const grip = e.target.closest('.cw-grip'), head = e.target.closest('.chat-head');
+  if (e.button !== 0 || (!grip && (!head || e.target.closest('button, a, input, textarea, select')))) return;
+  e.preventDefault();
+  const dir = grip ? grip.dataset.dir : '', sx = e.clientX, sy = e.clientY, ow = box.offsetWidth, oh = box.offsetHeight, ox = box.offsetLeft, oy = box.offsetTop;
+  cwBusy(true);   // no chat-window iframe may swallow the mouse meanwhile
+  const move = (ev) => {
+    if (ev.buttons === 0) { up(); return; }
+    const dx = ev.clientX - sx, dy = ev.clientY - sy;
+    if (!grip) {
+      box.style.left = Math.min(Math.max(-ow + 80, ox + dx), innerWidth - 80) + 'px';
+      box.style.top = Math.min(Math.max(4, oy + dy), innerHeight - 40) + 'px';
+      return;
+    }
+    if (dir.includes('e')) box.style.width = Math.max(MEET_MIN.w, Math.min(ow + dx, innerWidth - ox - 2)) + 'px';
+    if (dir.includes('s')) box.style.height = Math.max(MEET_MIN.h, Math.min(oh + dy, innerHeight - oy - 2)) + 'px';
+    if (dir.includes('w')) { const nx = Math.max(2, Math.min(ox + dx, ox + ow - MEET_MIN.w)); box.style.left = nx + 'px'; box.style.width = (ox + ow - nx) + 'px'; }
+    if (dir.includes('n')) { const ny = Math.max(2, Math.min(oy + dy, oy + oh - MEET_MIN.h)); box.style.top = ny + 'px'; box.style.height = (oy + oh - ny) + 'px'; }
+  };
+  const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); cwBusy(false); if (chatWins.get(MEET_WIN) === win) cwSave(win); };
+  addEventListener('mousemove', move); addEventListener('mouseup', up);
+});
 $('#meet-back').addEventListener('click', () => { if (meet) { meet.view = 'home'; meet.past = null; meet.sig = ''; meetRender(); } });
 
 const mtTime = (s) => new Date(s * 1000).toLocaleString(lang, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });

@@ -75,7 +75,7 @@ class QuietHTTPServer(ThreadingHTTPServer):
         self.server_port = port
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
 sys.path.insert(0, HERE)
@@ -409,7 +409,8 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-cache")
+        if not any(k.lower() == "cache-control" for k, _ in headers):   # a second Cache-Control would be joined with this one, and no-cache wins
+            self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         for k, v in headers:
@@ -579,12 +580,22 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, app.sys.snapshot())
         if path == "/api/procs":
             return self.send(200, app.sys.procs())
+        if path == "/api/pic":
+            # Pictures on a room wall: only files listed under that room in office.json ("pictures")
+            try:
+                got = app.cfg.picture(arg("room") or "", int(arg("i") or 0))
+            except ValueError:
+                got = None
+            if not got:
+                return self.send(404, {"error": "no picture"})
+            return self.send(200, body=got[0], ctype=got[1], headers=(("Content-Security-Policy", "default-src 'none'"), ("Cache-Control", "private, max-age=300")))
         if path == "/api/img":
             # Chat images: only paths seen in a transcript (allow-list in transcripts.image_file)
             got = image_file(arg("p"))
             if not got:
                 return self.send(404, {"error": "no image"})
-            return self.send(200, body=got[0], ctype=got[1], headers=(("Content-Security-Policy", "default-src 'none'"),))
+            # The chat redraws its bubbles on every new line; without this each redraw downloaded every picture again.
+            return self.send(200, body=got[0], ctype=got[1], headers=(("Content-Security-Policy", "default-src 'none'"), ("Cache-Control", "private, max-age=600")))
         # Everything below reads one live session.
         if not app.live(name):
             return self.send(404, {"error": "no such session"})

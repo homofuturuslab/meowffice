@@ -222,14 +222,14 @@ class Demo:
                     hidden.append({"id": a["id"], "name": meta.get("name") or a["id"]})
                     continue
                 d = {"name": a["id"], "tool": "", "bg": 0, "asks": False, "lastUser": "", "remote": "", "guest": False,
-                     "model": {}, "look": {}, **a, "state": st, "why": WHY.get(st, WHY["idle"])}
+                     "model": {}, "look": {}, **a, "state": st, "why": WHY.get(st, WHY["idle"]), "fav": meta.get("fav") is True}
                 room = meta.get("room") if meta.get("room") in ids else dflt
                 if a["state"] == "sleep":
                     d.update(room=lounge, homeRoom=room)
                 else:
                     d["room"] = room
                 d.update(name=meta.get("name") or a["id"], role=meta.get("role") or "",
-                         look={k: meta[k] for k in ("fur", "outfit", "animal") if meta.get(k)})
+                         look={k: meta[k] for k in ("fur", "outfit", "animal", "acc") if meta.get(k)})
                 if st != a["state"]:
                     d.update(tool="", asks=False)
                 agents.append(d)

@@ -62,10 +62,8 @@
   --s12: 12px; --s15: 15px; --s12m: 12px;
   --px: 3; --bad: var(--danger); --bar-h: 56px;
 }
-/* Pixel, large: small text also uses Galmuri14 at 15px */
-:root.font-pixel-l { --f11: "Galmuri14", "Galmuri11", var(--sys); --s12: 15px; }
 /* Smooth: system fonts, normal anti-aliasing */
-:root.font-smooth { --f11: var(--sys); --f14: var(--sys); --fmono: ui-monospace, "SF Mono", Menlo, monospace; --s12: 13px; --s15: 15px; --s12m: 12px; }
+:root.font-smooth { --f11: var(--sys); --f14: var(--sys); --fmono: ui-monospace, "SF Mono", Menlo, monospace; --s12: 12px; --s15: 15px; --s12m: 12px; }
 :root.font-smooth body { -webkit-font-smoothing: auto; -moz-osx-font-smoothing: auto; text-rendering: auto; }
 @media (max-width: 767px) { :root { --px: 2; } }
 
@@ -134,6 +132,12 @@ canvas { image-rendering: pixelated; image-rendering: crisp-edges; display: bloc
 }
 /* Rooms with wall-mounted things get a taller wall (--wall-h) */
 .room .wall { height: calc(var(--wall-h, 28px) * var(--px)); background-size: calc(64px * var(--px)) calc(var(--wall-h, 28px) * var(--px)); }
+/* Framed pictures on a room wall (office.json rooms[].pictures) and their large view */
+.pics { position: absolute; left: calc(6px * var(--px)); right: calc(6px * var(--px)); top: calc(5px * var(--px)); height: calc(32px * var(--px)); display: flex; gap: calc(6px * var(--px)); justify-content: center; align-items: center; overflow: hidden; pointer-events: none; }
+.pics .wpic { pointer-events: auto; height: calc(28px * var(--px)); max-width: calc(44px * var(--px)); object-fit: cover; box-sizing: content-box; border: calc(1px * var(--px)) solid #e9d9a8; outline: calc(1px * var(--px)) solid #6b4a2b; box-shadow: 0 calc(2px * var(--px)) 0 #0005; cursor: zoom-in; background: #2a2433; }
+#picview { position: fixed; inset: 0; z-index: 80; background: #000d; display: flex; padding: 24px; cursor: zoom-out; }
+#picview img { margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+#picview:focus { outline: none; }
 /* Wall monitors (CPU · GPU · RAM); tap for the process popup */
 .gauges { position: absolute; left: calc(2px * var(--px)); right: calc(2px * var(--px)); top: calc(3px * var(--px)); display: flex; gap: calc(1px * var(--px)); align-items: flex-start; overflow: hidden; }
 .gauges canvas.win { width: calc(18px * var(--px)); height: calc(24px * var(--px)); flex: none; margin: 0 auto; }
@@ -325,7 +329,7 @@ pre.pane { font-size: var(--s12); line-height: 1.35; background: #0e0f14; color:
 /* Office animals (html[data-species], office.js applyStatic): dogs get floppy ears hanging over the sides, the zoo round ears */
 html[data-species="dog"] .chat::before, html[data-species="dog"] .chat::after { top: -6px; width: 30px; height: 64px; clip-path: none; border-radius: 14px 14px 16px 16px; }
 html[data-species="dog"] .chat::before { left: -14px; transform: rotate(14deg); } html[data-species="dog"] .chat::after { right: -14px; transform: rotate(-14deg); }
-html[data-species="zoo"] .chat::before, html[data-species="zoo"] .chat::after { top: -20px; width: 38px; height: 38px; clip-path: none; border-radius: 50%; }
+html[data-species="zoo"] .chat::before, html[data-species="zoo"] .chat::after, html[data-species="toy"] .chat::before, html[data-species="toy"] .chat::after { top: -20px; width: 38px; height: 38px; clip-path: none; border-radius: 50%; }
 /* dinosaurs: two back plates near the middle; sea creatures: a dorsal fin and a bubble */
 html[data-species="dino"] .chat::before, html[data-species="dino"] .chat::after { top: -24px; width: 30px; height: 28px; clip-path: polygon(50% 0, 100% 45%, 80% 100%, 20% 100%, 0 45%); }
 html[data-species="dino"] .chat::before { left: calc(50% - 40px); } html[data-species="dino"] .chat::after { right: calc(50% - 40px); }
@@ -495,6 +499,20 @@ button.board { font: inherit; text-align: left; appearance: none; -webkit-appear
 .chat-peek { position: absolute; left: 0; right: 0; top: 0; height: 32px; z-index: 4; display: flex; align-items: center; gap: 6px; padding: 0 8px;
   background: #f2a65a; color: #2a1a12; border-radius: 8px 8px 0 0; border-bottom: 3px solid #2a1a12; font-size: var(--s12); font-weight: 700; }
 .chat-peek[hidden] { display: none; }
+.chat-usage { position: absolute; inset: 0; z-index: 6; overflow: auto; padding: 10px 12px 14px; background: var(--cream); color: #2a1a12; border-radius: 5px; font-size: var(--s13, 13px); }
+.chat-usage[hidden] { display: none; }
+.chat-usage .uh { display: flex; align-items: center; gap: 8px; font-weight: 700; margin-bottom: 8px; }
+.chat-usage .uh span { flex: 1; }
+.chat-usage .uh button, .chat-usage .ut { height: 28px; min-width: 32px; padding: 0 10px; border: 2px solid #2a1a12; background: #fff; color: #2a1a12; border-radius: 6px; font: inherit; font-weight: 700; cursor: pointer; }
+.chat-usage .ug { margin: 12px 0 2px; font-weight: 700; opacity: .75; }
+.chat-usage .ur { margin: 8px 0 10px; }
+.chat-usage .un { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.chat-usage .ub { height: 14px; border: 2px solid #2a1a12; border-radius: 7px; background: #fff; overflow: hidden; }
+.chat-usage .ub i { display: block; height: 100%; background: #4caf6a; }
+.chat-usage .ub.mid i { background: #e0a53a; }
+.chat-usage .ub.low i { background: #d9534f; }
+.chat-usage .ux { margin-top: 3px; font-size: var(--s12, 12px); opacity: .7; }
+.chat-usage .uw { margin: 12px 0; opacity: .8; }
 .chat-peek span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-peek button { flex: none; height: 24px; min-width: 28px; padding: 0 8px; border: 2px solid #2a1a12; background: var(--cream); color: #2a1a12; border-radius: 6px; font: inherit; font-size: var(--s12); font-weight: 700; cursor: pointer; display: grid; place-items: center; }
 .chat-peek button svg { width: 14px; height: 14px; }
@@ -588,6 +606,13 @@ button.board { font: inherit; text-align: left; appearance: none; -webkit-appear
 #lightbox .lb-save:active, #lightbox .lb-x:active { color: #7a7a7ae8; }
 #lightbox img { -webkit-touch-callout: default; -webkit-user-select: auto; }   /* long-press → Save to Photos works too */
 #lightbox .lb-x { right: 12px; }
+#lightbox .lb-prev, #lightbox .lb-next { position: fixed; top: 50%; margin-top: -22px; left: 12px; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: #5a5a5ae0; cursor: pointer; line-height: 0; }
+#lightbox .lb-next { left: auto; right: 12px; }
+#lightbox .lb-prev:active, #lightbox .lb-next:active { color: #7a7a7ae8; }
+#lightbox.one .lb-prev, #lightbox.one .lb-next { display: none; }
+#lightbox .lb-n { position: fixed; top: calc(24px + env(safe-area-inset-top)); left: 16px; color: #fffc; font-size: var(--s12); pointer-events: none; }
+#lightbox:focus { outline: none; }
+@media (min-width: 700px) { #lightbox { padding: 16px 68px; } }   /* desktop: the image stays clear of the side buttons */
 
 /* ── Nyan City (city.js): the title screen in front of the office
  * EN: html.city-mode = the city is on top (header, office and staff bar hidden); html.city-bg = the office is open and
@@ -676,6 +701,14 @@ html, body { overflow-x: clip; }   /* clip, not hidden: hidden makes body a scro
 .chat.deskwin { transform: none; resize: both; overflow: hidden; min-width: 420px; min-height: 340px; max-width: 98vw; max-height: 98vh; }
 .chat.deskwin .chat-head { cursor: move; }
 .chat.deskwin .chat-head button { cursor: pointer; }
+/* Floating meeting room (meeting.js meetWinPlace): one of the chat windows (#chatwins), with its own edge and corner grips
+   instead of the corner handle, so the ears stay. */
+#meet.deskwin { resize: none; overflow: visible; max-width: none; max-height: none; min-width: 0; min-height: 0; }
+#meet.deskwin > .cw-n { top: -8px; } #meet.deskwin > .cw-s { bottom: -8px; }
+#meet.deskwin > .cw-e { right: -8px; } #meet.deskwin > .cw-w { left: -8px; }
+#meet.deskwin > .cw-ne { top: -8px; right: -8px; } #meet.deskwin > .cw-nw { top: -8px; left: -8px; }
+#meet.deskwin > .cw-se { bottom: -8px; right: -8px; } #meet.deskwin > .cw-sw { bottom: -8px; left: -8px; }
+#meet:not(.deskwin) > .cw-grip { display: none; }
 
 /* ── Desktop chat windows (chatwin.js) ──
  * EN: Several floating windows, one per cat; each is an iframe running this page in chat-only mode.
@@ -779,26 +812,39 @@ html.city-mode .minimap, html.chatonly .minimap { display: none; }
 @media (prefers-reduced-motion: reduce) { .minimap .mm-blink.on { animation: none; } }
 
 /* ── Floor shortcuts: pinned chips next to the floors button, and the floors list ── */
-.fchips { display: flex; gap: 4px; }
-.fchip { height: 26px; min-width: 34px; padding: 0 7px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--surface-2);
-  color: var(--text-main); font-family: var(--f14); font-size: var(--s12); cursor: pointer; }
-.fchip:hover { border-color: var(--primary); }
-@media (max-width: 767px) { .top .fchips { display: none; } }
-@media (min-width: 768px) { .fp-pins { display: none; } }   /* wide screens show the pins next to the button */
+/* Favourite agents: a row of faces stuck to the top of the office picture, just under the header. Above the office (and the
+   minimap), below the header (20) and the chat windows (25), so it never covers a chat. Only the faces take clicks. */
+.favbar { height: 50px; }   /* keeps the row's place in the page; the faces themselves are fixed under the header (sticky let go on some phones) */
+.favrow { position: fixed; top: var(--top-h, 56px); left: 0; right: 0; z-index: 19; display: flex; gap: 6px; align-items: center; overflow-x: auto; scrollbar-width: none;
+  padding: 6px max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); pointer-events: none; }
+.favrow > * { pointer-events: auto; }
+html.city-mode .favbar { display: none; }
+.favrow::-webkit-scrollbar { display: none; }
+@media (max-width: 767px) { .favbar { height: 42px; } }
+.favface { position: relative; flex: none; width: 60px; height: 44px; padding: 0; display: grid; place-items: center; border: 1px solid var(--border-color); border-radius: 10px;
+  background: var(--card-bg); box-shadow: 0 2px 6px #0005; cursor: pointer; -webkit-touch-callout: none; user-select: none; }
+.favface:hover { border-color: var(--primary); }
+.favface img { width: 48px; height: 33px; image-rendering: pixelated; image-rendering: crisp-edges; pointer-events: none; }
+.favface .fdot { position: absolute; right: 3px; top: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
+.favface[data-st="working"] .fdot { background: var(--success); animation: pulse 1s steps(2) infinite; }
+.favface[data-st="idle"] .fdot { background: var(--success); }
+.favface[data-st="report"] .fdot { background: #e0a800; }
+.favface[data-st="ask"] .fdot, .favface[data-st="permission"] .fdot, .favface[data-st="error"] .fdot { background: var(--danger); }
+.favface[data-st="ask"], .favface[data-st="permission"] { border-color: var(--danger); }
+.favface[data-st="ask"] .fdot, .favface[data-st="permission"] .fdot { animation: pulse 1s steps(2) infinite; }
+.favface[data-st="sleep"] img { opacity: .45; filter: grayscale(.6); }
+.favface[data-st="sleep"] .fdot { display: none; }
+@media (max-width: 767px) { .favface { width: 46px; height: 36px; border-radius: 8px; } .favface img { width: 32px; height: 22px; } }
 .fpop { position: absolute; right: 12px; top: calc(100% + 4px); z-index: 21; width: min(320px, calc(100vw - 24px)); max-height: min(70vh, 460px); overflow-y: auto;
   background: var(--card-bg); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 12px; box-shadow: 0 10px 28px #0005; padding: 6px; }
 .fpop[hidden] { display: none; }
 .fp-head { font-weight: 700; padding: 6px 8px 4px; color: var(--text-sub); }
-.fp-pins { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 8px 8px; border-bottom: 1px solid var(--border-color); margin-bottom: 4px; }
-.fp-none { color: var(--text-muted); }
 .frow { display: flex; align-items: center; gap: 4px; }
 .fgo { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.fgo:hover, .fstar:hover { background: var(--surface-2); }
+.fgo:hover { background: var(--surface-2); }
 .fgo b { flex: none; min-width: 30px; font-family: var(--f14); font-size: var(--s15); }
 .fgo .fnm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fgo .fct { flex: none; color: var(--text-muted); }
-.fstar { flex: none; width: 36px; height: 36px; border: 0; border-radius: 8px; background: none; color: var(--text-muted); font-size: 18px; cursor: pointer; }
-.fstar.on { color: #e0a800; }
 
 /* Phone chat popup: freeze the page underneath so iOS moves only the visual viewport when the keyboard opens */
 html.chat-lock, html.chat-lock body { overflow: hidden; overscroll-behavior: none; }
@@ -881,8 +927,8 @@ html.mw-drag-agent #office .room, html.mw-drag-bot #office .room { outline: 2px 
 
 /* ── Text size (settings, per device): html.ts-s / (medium = no class) / ts-l / ts-xl, with the font mode ──
  * EN: Pixel fonts are crisp only at their design sizes and whole multiples: Galmuri11 at 12 / 24px, Galmuri14 at 15 / 30px.
- *     So pixel modes climb a ladder of crisp steps (12 → 15 → 24) and swap the face with the size; the smooth system
- *     font just scales. --s12 = small text, --s15 = large text, --f11 / --f14 = their faces. Inside the office (desk
+ *     So the sizes climb a ladder of crisp steps (12 → 15 → 24) and the pixel style swaps the face with the size; the
+ *     smooth system font uses the same pixel sizes. --s12 = small text, --s15 = large text, --f11 / --f14 = their faces. Inside the office (desk
  *     name tags, plates, floor signs) text stops at 15px so it still fits under the desks (sprites never grow).
  * KO: 도트 글꼴은 설계 크기와 그 정수배에서만 또렷하다: Galmuri11 은 12·24px, Galmuri14 는 15·30px. 그래서 도트 모드는 또렷한
  *     단계(12 → 15 → 24)를 오르며 크기에 맞게 글꼴도 바꾸고, 매끈한 시스템 글꼴은 그냥 키운다. --s12 = 작은 글, --s15 = 큰 글,
@@ -892,27 +938,24 @@ html.mw-drag-agent #office .room, html.mw-drag-bot #office .room { outline: 2px 
  *     --s12 = 小さい文字、--s15 = 大きい文字、--f11・--f14 = その書体。オフィスの中（机の名札・部屋の札・フロアの看板）は
  *     机の下に収まるよう 15px で止める（ドット絵は大きくならない）。 */
 :root { --g11: "Galmuri11", var(--sys); --g14: "Galmuri14", "Galmuri11", var(--sys); }
-/* Pixel, small font: 12/12 · 12/15 · 15/15 · 15/24 */
-:root.font-pixel-s.ts-s { --s15: 12px; --f14: var(--g11); }
-:root.font-pixel-s.ts-l { --s12: 15px; --f11: var(--g14); }
-:root.font-pixel-s.ts-xl { --s12: 15px; --f11: var(--g14); --s15: 24px; --f14: var(--g11); }
-/* Pixel, large font: 12/15 · 15/15 · 15/24 · 24/24 */
-:root.font-pixel-l.ts-s { --s12: 12px; --f11: var(--g11); }
-:root.font-pixel-l.ts-l { --s15: 24px; --f14: var(--g11); }
-:root.font-pixel-l.ts-xl { --s12: 24px; --f11: var(--g11); --s15: 24px; --f14: var(--g11); --s12m: 24px; --bar-h: 64px; }
-/* Smooth: 12/14 · 13/15 · 15/17 · 17/20 */
-:root.font-smooth.ts-s { --s12: 12px; --s15: 14px; --s12m: 11px; }
-:root.font-smooth.ts-l { --s12: 15px; --s15: 17px; --s12m: 13px; }
-:root.font-smooth.ts-xl { --s12: 17px; --s15: 20px; --s12m: 15px; }
+/* Two text styles (pixel, smooth), four sizes; a size is the same number of pixels in both styles.
+   small text / large text: S 12/12 · M 12/15 · L 15/15 · XL 15/24 */
+:root.ts-s { --s15: 12px; }
+:root.ts-l { --s12: 15px; }
+:root.ts-xl { --s12: 15px; --s15: 24px; }
+:root.font-pixel.ts-s { --f14: var(--g11); }
+:root.font-pixel.ts-l { --f11: var(--g14); }
+:root.font-pixel.ts-xl { --f11: var(--g14); --f14: var(--g11); }
+/* terminal text: the pixel mono face is crisp at 12px only; the smooth one grows a little */
+:root.font-smooth.ts-l { --s12m: 13px; }
+:root.font-smooth.ts-xl { --s12m: 15px; }
 /* The office keeps desk-sized text (cap 15px) */
 #office { font-family: var(--f11); font-size: var(--s12); }
-:root.font-pixel-s.ts-xl #office, :root.font-pixel-l.ts-l #office { --s15: 15px; --f14: var(--g14); }
-:root.font-pixel-l.ts-xl #office { --s12: 15px; --s15: 15px; --f11: var(--g14); --f14: var(--g14); }
-:root.font-smooth.ts-xl #office { --s12: 15px; --s15: 17px; }
-/* The wall number boards are fixed-size screens: they keep the Medium size of the current font */
+:root.ts-xl #office { --s15: 15px; }
+:root.font-pixel.ts-xl #office { --f14: var(--g14); }
+/* The wall number boards are fixed-size screens: they keep the Medium size of the current style */
 :root #office .boards { --s12: 12px; --f11: var(--g11); --s15: 15px; --f14: var(--g14); font-family: var(--f11); font-size: var(--s12); }
-:root.font-pixel-l #office .boards { --s12: 15px; --f11: var(--g14); }
-:root.font-smooth #office .boards { --s12: 13px; --f11: var(--sys); --f14: var(--sys); }
+:root.font-smooth #office .boards { --f11: var(--sys); --f14: var(--sys); }
 
 /* ── Office position on wide windows (settings, per device): html.opos-l / opos-r; centre = no class.
  *    Vertical: layoutOffice() gives the office a min-height of the space between the header and the staff bar, so a

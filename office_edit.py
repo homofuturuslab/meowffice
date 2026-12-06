@@ -35,10 +35,15 @@ DOG_FURS = ["shiba", "jindo", "corgi", "beagle", "golden", "blacklab", "dalmatia
 ZOO_ANIMALS = ["cat", "dog", "rabbit", "bear", "panda", "fox", "penguin", "raccoon"]   # Zooffice mix
 DINOS = ["trex", "triceratops", "stegosaurus", "brachiosaurus", "pterodactyl", "raptor"]  # Dinoffice
 SEA = ["octopus", "fish", "shark", "crab", "jellyfish", "seal", "penguin", "turtle", "whale", "pufferfish"]   # Aquaffice
+TOYS = ["teddy", "robot", "duck", "piggybank", "bunny", "sockmonkey", "blocky", "figure"]   # Toyffice (not part of the Zooffice mix)
 # per-agent "animal": used by the mode it belongs to (Zooffice accepts any of them)
-ANIMALS = list(dict.fromkeys(ZOO_ANIMALS + DINOS + SEA))
+ANIMALS = list(dict.fromkeys(ZOO_ANIMALS + DINOS + SEA + TOYS))
 OUTFITS = ["postman", "boss", "trader", "guard", "builder", "editor", "reporter", "keeper", "labcoat", "artist",
            "student", "coder", "gamer", "soldier", "explorer", "captain", "pirate", "crown", "scarf", "pearls", "snorkel"]
+ACCS = {"glasses": "eyes", "round": "eyes", "shades": "eyes", "monocle": "eyes",
+        "headband": "head", "ribbon": "head", "flower": "head", "hairpin": "head", "beanie": "head", "cap": "head",
+        "tophat": "head", "party": "head", "straw": "head", "headphones": "head",
+        "bowtie": "neck", "bandana": "neck", "bell": "neck"}   # accessory -> slot (one per slot; web/sprites.js ACC)
 CATEGORIES = sorted(cfg.BOT_ROOM)
 LOCK = threading.Lock()          # one load-modify-save at a time (page requests run in threads)
 NAME_MAX = 80
@@ -172,7 +177,7 @@ def agent_set(d: dict, a: dict, clear: tuple = ()) -> dict:
     """Seat / dress a session's cat. `clear` (page only) = fields to delete, e.g. outfit back to none."""
     s = str(a["session"]).strip()
     ag = d.setdefault("agents", {}).setdefault(s, {})
-    for k in ("room", "role", "kind", "fur", "outfit", "animal", "hidden"):
+    for k in ("room", "role", "kind", "fur", "outfit", "animal", "hidden", "fav"):
         if k in clear:
             ag.pop(k, None)
             continue
@@ -187,6 +192,17 @@ def agent_set(d: dict, a: dict, clear: tuple = ()) -> dict:
             if k == "room" and not any(r.get("id") == v for r in (d.get("rooms") or cfg.DEFAULT_ROOMS)):
                 raise EditError(f"no room {v!r}; create it with room_set first")
             ag[k] = name_value(v) if k == "role" else v
+    if "acc" in clear:
+        ag.pop("acc", None)
+    elif a.get("acc") is not None:
+        v = a["acc"]
+        if not isinstance(v, list) or any(k not in ACCS for k in v):
+            raise EditError(f"acc must be a list of {list(ACCS)}")
+        by = {ACCS[k]: k for k in v}              # one per slot: the last one named wins
+        if by:
+            ag["acc"] = list(by.values())
+        else:
+            ag.pop("acc", None)
     if "name" in clear:
         ag.pop("name", None)
     elif a.get("name") is not None:
@@ -580,6 +596,11 @@ def web_apply(d: dict, body: dict, known_sessions=None) -> dict:
                 clear.append(k)
             elif v is not None:
                 args[k] = v
+        if a.get("acc") is not None:
+            if a["acc"]:
+                args["acc"] = a["acc"]
+            else:
+                clear.append("acc")
         if a.get("room") is not None:
             if a["room"] not in _room_ids(d):
                 raise EditError(f"no room {a['room']!r}")
@@ -592,6 +613,13 @@ def web_apply(d: dict, body: dict, known_sessions=None) -> dict:
                 args["hidden"] = True
             else:
                 clear.append("hidden")
+        if a.get("fav") is not None:           # favourite: its face is pinned at the top of the office on every device
+            if not isinstance(a["fav"], bool):
+                raise EditError("fav must be true or false")
+            if a["fav"]:
+                args["fav"] = True
+            else:
+                clear.append("fav")
         for k in ("wake", "sleep", "auto_sleep", "keep_awake", "wake_on_start"):
             if a.get(k) is not None:
                 args[k] = a[k]

@@ -28,16 +28,17 @@
   <div class="counts" id="counts" aria-live="polite"></div>
   <span class="clock" id="clock"></span>
   <span class="hbtns">
-    <span class="fchips" id="fav-chips"></span>
     <button class="hbtn" id="floors-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="fpop"><svg width="16" height="16" viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 0h10v1h-10zM2 1h1v3h-1zM9 1h1v3h-1zM4 2h1v1h-1zM7 2h1v1h-1zM2 4h8v1h-8zM2 5h1v3h-1zM9 5h1v3h-1zM4 6h1v1h-1zM7 6h1v1h-1zM2 8h8v1h-8zM2 9h1v2h-1zM9 9h1v2h-1zM5 9h2v2h-2zM0 11h12v1h-12z"/></svg></button>
     <button class="hbtn" id="city-btn" type="button"><svg width="16" height="16" viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M7 1h2v1h-2zM7 2h2v1h-2zM2 3h2v1h-2zM7 3h2v1h-2zM2 4h2v1h-2zM6 4h4v1h-4zM1 5h4v1h-4zM6 5h1v1h-1zM9 5h1v1h-1zM1 6h1v1h-1zM4 6h1v1h-1zM6 6h4v1h-4zM11 6h1v1h-1zM1 7h4v1h-4zM6 7h1v1h-1zM9 7h1v1h-1zM11 7h1v1h-1zM1 8h1v1h-1zM4 8h1v1h-1zM6 8h4v1h-4zM11 8h1v1h-1zM1 9h4v1h-4zM6 9h1v1h-1zM9 9h3v1h-3zM1 10h1v1h-1zM4 10h1v1h-1zM6 10h4v1h-4zM11 10h1v1h-1zM0 11h12v1h-12z"/></svg><span id="city-lbl" class="vh">City</span></button>
     <button class="hbtn" id="lang" type="button"><svg width="16" height="16" viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M4 0h4v1h-4zM2 1h2v1h-2zM5 1h2v1h-2zM8 1h2v1h-2zM1 2h1v1h-1zM4 2h1v1h-1zM7 2h1v1h-1zM10 2h1v1h-1zM1 3h1v1h-1zM4 3h1v1h-1zM7 3h1v1h-1zM10 3h1v1h-1zM0 4h12v1h-12zM0 5h1v1h-1zM4 5h1v1h-1zM7 5h1v1h-1zM11 5h1v1h-1zM0 6h1v1h-1zM4 6h1v1h-1zM7 6h1v1h-1zM11 6h1v1h-1zM0 7h12v1h-12zM1 8h1v1h-1zM4 8h1v1h-1zM7 8h1v1h-1zM10 8h1v1h-1zM1 9h1v1h-1zM4 9h1v1h-1zM7 9h1v1h-1zM10 9h1v1h-1zM2 10h2v1h-2zM5 10h2v1h-2zM8 10h2v1h-2zM4 11h4v1h-4z"/></svg><span id="lang-code">EN</span></button>
     <button class="hbtn" id="theme" type="button"><span aria-hidden="true">◐</span></button>
     <button class="hbtn" id="gear" type="button"><svg width="16" height="16" viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M5 0h2v1h-2zM2 1h1v1h-1zM4 1h4v1h-4zM9 1h1v1h-1zM1 2h10v1h-10zM2 3h3v1h-3zM7 3h3v1h-3zM1 4h3v1h-3zM8 4h3v1h-3zM0 5h4v1h-4zM8 5h4v1h-4zM0 6h4v1h-4zM8 6h4v1h-4zM1 7h3v1h-3zM8 7h3v1h-3zM2 8h3v1h-3zM7 8h3v1h-3zM1 9h10v1h-10zM2 10h1v1h-1zM4 10h4v1h-4zM9 10h1v1h-1zM5 11h2v1h-2z"/></svg></button>
   </span>
-  <!-- Floors list: tap to jump, ★ to pin (office.js "Floor shortcuts") -->
+  <!-- Floors list: tap to jump (office.js "Floor shortcuts") -->
   <div class="fpop" id="fpop" hidden></div>
 </header>
+<!-- Favourite agents: faces pinned at the top of the office picture, under the header and behind chat windows (office.js "Favourite agents") -->
+<div class="favbar" hidden><div class="favrow" id="fav-bar"></div></div>
 <div class="banner" id="banner" role="status" hidden></div>
 
 <!-- While you were away: opened from the notice board on the control-room wall -->
@@ -55,6 +56,7 @@
   <header class="chat-head">
     <div class="chat-who"><b id="meet-title"></b><span id="meet-sum"></span></div>
     <button class="chat-x" id="meet-back" style="margin-left:auto" hidden></button>
+    <button class="chat-x" id="meet-min" hidden></button>
     <button class="chat-x" id="meet-close"></button>
   </header>
   <div class="meet-body" id="meet-body"></div>
@@ -91,6 +93,7 @@
     <textarea id="chat-ime" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" hidden></textarea>
     <div class="chat-log" id="chat-log" hidden aria-live="polite"></div>
     <!-- Terminal peek: slides the terminal up for screens that never reach the transcript (/usage …) -->
+    <div class="chat-usage" id="chat-usage" hidden></div>
     <div class="chat-peek" id="chat-peek" hidden><span id="peek-msg"></span><button type="button" id="peek-x"></button></div>
     <div class="chat-lost" id="chat-lost" hidden><span id="chat-lost-msg"></span><button id="chat-retry"></button></div>
   </div>
@@ -101,6 +104,7 @@
   <form class="chat-in" id="chat-form">
     <button type="button" id="chat-pic"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M1.5 3h13v10h-13z"/><path d="M1.5 11l4-4 3 3 2-2 4 4"/><circle cx="11" cy="6" r="1.2"/></svg></button>
     <input type="file" id="chat-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+    <input type="file" id="chat-cam" accept="image/*" capture="environment" hidden>
     <textarea id="chat-text" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
     <button type="submit" id="chat-send"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><ellipse cx="5.2" cy="10.2" rx="2.1" ry="2.7" transform="rotate(-18 5.2 10.2)"/><ellipse cx="9.4" cy="5.6" rx="2.2" ry="2.9" transform="rotate(-6 9.4 5.6)"/><ellipse cx="14.6" cy="5.6" rx="2.2" ry="2.9" transform="rotate(6 14.6 5.6)"/><ellipse cx="18.8" cy="10.2" rx="2.1" ry="2.7" transform="rotate(18 18.8 10.2)"/><path d="M12 11.2c-3.3 0-6.6 3.6-6.6 6.4 0 2.1 1.7 3.2 3.4 3.2 1.3 0 2.1-.7 3.2-.7s1.9.7 3.2.7c1.7 0 3.4-1.1 3.4-3.2 0-2.8-3.3-6.4-6.6-6.4z"/></svg></button>
   </form>

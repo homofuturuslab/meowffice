@@ -99,6 +99,7 @@ Description=Meowffice — pixel cat office for your tmux agents
 [Service]
 ExecStart={' '.join(shlex.quote(a) for a in _cmd(args))}
 WorkingDirectory={HERE}
+KillMode=process
 {envs}
 Restart=on-failure
 StandardOutput=append:{_log()}

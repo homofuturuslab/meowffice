@@ -34,7 +34,7 @@ import office_edit as E  # noqa: E402
 
 PROTOCOL = "2025-06-18"
 OFFICE_URL = os.environ.get("MEOWFFICE_URL", "http://127.0.0.1:8765")
-FURS, DOG_FURS, ANIMALS, OUTFITS = E.FURS, E.DOG_FURS, E.ANIMALS, E.OUTFITS
+FURS, DOG_FURS, ANIMALS, OUTFITS, ACCS = E.FURS, E.DOG_FURS, E.ANIMALS, E.OUTFITS, E.ACCS
 BOT_STATES = ["running", "idle", "failed", "rest"]
 CATEGORIES = E.CATEGORIES
 NOTES = cfg.DATA / "notes.json"
@@ -102,7 +102,7 @@ def office_get(_a):
 
 def office_options(_a):
     return {"room_themes": list(cfg.THEMES), "furs": FURS, "dog_furs": DOG_FURS, "animals": ANIMALS,
-            "species": list(cfg.SPECIES), "outfits": OUTFITS, "bot_states": BOT_STATES,
+            "species": list(cfg.SPECIES), "outfits": OUTFITS, "accessories": ACCS, "bot_states": BOT_STATES,
             "bot_categories": CATEGORIES, "agent_kinds": [*cfg.AGENT_KINDS, "shell"],
             "city_themes": list(cfg.CITY_THEMES), "weather": list(cfg.WEATHER), "modes": list(cfg.UI_MODES)}
 
@@ -263,13 +263,13 @@ TOOLS = [
     ("agent_set", agent_set, "Seat a tmux session's cat and dress it: room, display name, role, fur, outfit, animal (used when the "
                              "office shows all kinds of animals: cat|dog|rabbit|bear|panda|fox|penguin|raccoon; Dinoffice: "
                              "trex|triceratops|stegosaurus|brachiosaurus|pterodactyl|raptor; Aquaffice: octopus|fish|shark|crab|"
-                             "jellyfish|seal|penguin|turtle|whale|pufferfish), "
+                             "jellyfish|seal|penguin|turtle|whale|pufferfish; Toyffice: teddy|robot|duck|piggybank|bunny|sockmonkey|blocky|figure), "
                              "kind (claude|agy|codex|opencode|shell), hidden. Also how it is looked after: wake (a command, or {cmd, cwd, "
                              "tmux}: how to start it again in a new tmux session of that name), sleep (optional command that puts "
                              "it to sleep), auto_sleep (minutes of doing nothing before it is put to sleep, 0 = off; needs wake or "
                              "sleep), keep_awake (never put to sleep), wake_on_start (woken when the office server starts). "
                              "\"\" clears wake or sleep. Set commands only when the user asked.",
-     {"session": S, "room": S, "name": NAME, "role": NAME, "fur": S, "outfit": S, "animal": S, "kind": S, "hidden": {"type": "boolean"},
+     {"session": S, "room": S, "name": NAME, "role": NAME, "fur": S, "outfit": S, "acc": {"type": "array", "items": S}, "animal": S, "kind": S, "hidden": {"type": "boolean"},
       "wake": {"anyOf": [S, {"type": "object", "properties": {"cmd": S, "cwd": S, "tmux": {"type": "boolean"}}}]},
       "sleep": S, "auto_sleep": {"type": "integer", "minimum": 0}, "keep_awake": {"type": "boolean"},
       "wake_on_start": {"type": "boolean"}},
@@ -277,7 +277,7 @@ TOOLS = [
     ("agent_remove", agent_remove, "Forget a session's settings in office.json.", {"session": S}, ["session"]),
     ("agent_note", agent_note, "Show a short 'what I'm doing' line under a cat for 30 minutes (empty text clears it).",
      {"session": S, "text": S}, ["session"]),
-    ("theme_set", theme_set, "Set the look every device shares: species = the office animals (cat|dog|zoo|dino|ocean), "
+    ("theme_set", theme_set, "Set the look every device shares: species = the office animals (cat|dog|zoo|dino|ocean|toy), "
                              "city = the city outside (see office_options city_themes), weather = whose weather to show "
                              "(auto|off|a city), mode = light|dark|auto. Give only what should change.",
      {"species": S, "city": S, "weather": S, "mode": S}, []),
@@ -309,7 +309,7 @@ def handle(m: dict):
     if method == "initialize":
         return _reply(id_, {"protocolVersion": (m.get("params") or {}).get("protocolVersion") or PROTOCOL,
                             "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "meowffice", "version": "0.2.0"},
+                            "serverInfo": {"name": "meowffice", "version": "0.3.0"},
                             "instructions": INSTRUCTIONS})
     if method == "ping":
         return _reply(id_, {})

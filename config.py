@@ -24,12 +24,12 @@ HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("MEOWFFICE_HOME") or (Path.home() / ".meowffice"))
 
 # Themes drawn by the page (web/office.js THEME). A room picks one; the id is used if it matches.
-SPECIES = ("cat", "dog", "zoo", "dino", "ocean")   # office animals (web/sprites.js)
+SPECIES = ("cat", "dog", "zoo", "dino", "ocean", "toy")   # office animals (web/sprites.js)
 # Weather locations for the shared theme: auto, off, or a city in web/city.js PLACES.
 UI_MODES = ("light", "dark", "auto")   # ui_theme "mode": light / dark, or follow the OS
 WEATHER = ("auto", "off", "seoul", "tokyo", "paris", "nyc", "london", "rome", "la", "chicago")
 THEMES = ("control", "news", "lab", "server", "dev", "game", "mail", "meeting", "lounge")
-CITY_THEMES = ("manhattan", "tokyo", "seoul", "paris", "london", "rome", "la", "chicago", "ocean")   # web/city.js THEMES
+CITY_THEMES = ("manhattan", "tokyo", "seoul", "paris", "london", "rome", "la", "chicago", "ocean", "christmas", "cairo", "amazon", "savanna", "toytown")   # web/city.js THEMES
 
 DEFAULT_ROOMS = [
     {"id": "control", "theme": "control", "name": {"en": "Control room", "ko": "관리실", "ja": "管理室"}},
@@ -131,6 +131,34 @@ def concierge_of(d: dict) -> dict:
             "name": name if isinstance(name, (str, dict)) else ""}
 
 
+PIC_EXT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+PIC_MAX_N, PIC_MAX_BYTES = 6, 20_000_000
+
+
+def room_pictures(r) -> list[str]:
+    """office.json rooms[].pictures: image files hung on that room's wall (absolute paths or ~; at most 6)."""
+    p = r.get("pictures") if isinstance(r, dict) else None
+    if not isinstance(p, list):
+        return []
+    return [x for x in p if isinstance(x, str) and Path(x).suffix.lower() in PIC_EXT][:PIC_MAX_N]
+
+
+def picture_file(raw_rooms, rid: str, i: int) -> tuple | None:
+    """(bytes, content type) of picture i of room rid, or None. Only files listed in office.json are ever read."""
+    for r in raw_rooms or []:
+        if isinstance(r, dict) and str(r.get("id")) == rid:
+            pics = room_pictures(r)
+            if 0 <= i < len(pics):
+                p = Path(pics[i]).expanduser()
+                try:
+                    if p.is_file() and p.stat().st_size <= PIC_MAX_BYTES:
+                        return p.read_bytes(), PIC_EXT[p.suffix.lower()]
+                except OSError:
+                    pass
+            return None
+    return None
+
+
 def normalize_rooms(raw) -> list[dict]:
     """office.json "rooms" (or the defaults) as the page sees them: valid ids and themes, plus a lounge if none."""
     out = []
@@ -142,6 +170,16 @@ def normalize_rooms(raw) -> list[dict]:
         name = r.get("name") or rid
         out.append({"id": rid, "theme": theme if theme in THEMES else "dev",
                     "name": name if isinstance(name, (dict, str)) else rid})
+        pics = room_pictures(r)
+        if pics:
+            out[-1]["pictures"] = len(pics)   # the page gets only the count; files are served by /api/pic
+            v = 0                             # newest change time: the page reloads the pictures when a file is replaced
+            for x in pics:
+                try:
+                    v = max(v, int(Path(x).expanduser().stat().st_mtime))
+                except OSError:
+                    pass
+            out[-1]["picv"] = v
     if not any(r["theme"] == "lounge" for r in out):
         out.append(dict(DEFAULT_ROOMS[-1]))
     return out
@@ -281,6 +319,9 @@ class Config:
     def rooms(self) -> list[dict]:
         return normalize_rooms(self.data.get("rooms"))
 
+    def picture(self, rid: str, i: int) -> tuple | None:
+        return picture_file(self.data.get("rooms"), rid, i)
+
     def agents(self) -> dict:
         a = self.data.get("agents") or {}
         out = {str(k): (v if isinstance(v, dict) else {}) for k, v in a.items()} if isinstance(a, dict) else {}
@@ -314,7 +355,7 @@ class Config:
         return b if isinstance(b, dict) and b.get("items") else None
 
     def species(self) -> str:
-        """Default office animals for every device: cat (Meowffice), dog (Bowffice), zoo (Zooffice), dino (Dinoffice) or ocean (Aquaffice)."""
+        """Default office animals for every device: cat (Meowffice), dog (Bowffice), zoo (Zooffice), dino (Dinoffice), ocean (Aquaffice) or toy (Toyffice)."""
         v = self.data.get("species")
         v = "ocean" if v == "aqua" else v   # Aquaffice's name; the id stays "ocean"
         return v if v in SPECIES else "cat"
