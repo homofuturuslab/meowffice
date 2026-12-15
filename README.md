@@ -48,6 +48,8 @@ Seeing at a glance who is working, who is resting and who is waiting for me turn
   town with a big Christmas tree, lights in every room and everyone in costume.
 - **Your agents can set it up themselves.** Meowffice comes with an MCP server, a guide for agents and a one-line
   install for each agent program. Say "set up my Meowffice" and they seat, name and dress everyone.
+- **Gadgets.** Put a 3D viewer on an agent's desk and a `.glb` model opens above its chat, so you can turn it and
+  zoom in while you talk about it.
 - **Wake and sleep.** Drag a sleeping agent into a room to start it again, or drag a running one to the lounge to put
   it to sleep.
 - **English, 한국어, 日本語.** The interface comes in all three. The code is standard-library Python and plain
@@ -333,6 +335,10 @@ windows open at once, and they tile, cascade and minimise into the bar.
   A message that may not have arrived is marked, so you can resend or drop it.
 - **Images.** Paste or drop up to 4 images (PNG, JPEG, GIF or WebP, 10 MB each). They are saved on the computer and
   their paths are sent with your text. Tap an image in the chat to see it full size and save it.
+- **Full view.** On a desktop, the button left of minimise (or a double click on the window's header) fills the
+  page with that chat; once more and the window is back at its place and size.
+- **Sending.** On a keyboard, Enter sends and Shift+Enter makes a new line. On a phone-sized touch screen Return
+  always makes a new line and the paw button sends. Ctrl/⌘+Enter sends everywhere.
 - **Keys.** A row of keys for the terminal: Esc, Tab, Shift+Tab, Backspace, line feed, Enter, Home, End, Page Up /
   Down, arrows, and one that runs `/usage`.
 - **Korean and Japanese input** work in the terminal view through an input bridge, including on a phone keyboard.
