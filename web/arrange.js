@@ -231,6 +231,7 @@ function agentItems(a) {
   // Accessories: one per slot (eyes, head, neck); picking another in the same slot replaces it, picking it again takes it off.
   const accNow = Array.isArray(cfgLook.acc) ? cfgLook.acc.filter((k) => S.ACC[k]) : [];
   const accSet = (k) => set({ acc: accNow.includes(k) ? accNow.filter((x) => x !== k) : accNow.filter((x) => S.ACC[x] !== S.ACC[k]).concat(k) });
+  if ((data?.gadgets || []).length && a.state !== 'sleep') items.push({ label: t('cm_gadget'), sub: () => data.gadgets.map((g) => ({ label: gadgetName(g), act: () => openWithGadget(a.id, g.id) })) });
   items.push({ label: t('cm_acc'), sub: () => [{ label: t('cm_none'), check: !accNow.length, act: () => set({ acc: [] }) },
     ...['eyes', 'head', 'neck'].flatMap((sl) => [{ sep: true }, ...S.ACC_KEYS.filter((k) => S.ACC[k] === sl).map((k) => ({ label: t('acc_' + k), check: accNow.includes(k), act: () => accSet(k) }))])] });
   if (lk.animal === 'cat') items.push({ label: t('cm_fur'), sub: () => choose('fur', S.FUR_KEYS, (k) => t('fur_' + k), lk.furKey) });
@@ -458,10 +459,11 @@ if (!CHAT_ONLY) {
     if (e.button !== 0 || menu || dlgOpen || drag) return;
     const el = e.target;
     let d = null;
-    const cell = el.closest('.cell[data-id]'), bot = el.closest('.cab-cell[data-bot]'), sign = el.closest('.fsign'), plate = el.closest('.room .plate');
+    const cell = el.closest('.cell[data-id]'), bot = el.closest('.cab-cell[data-bot]'), gad = el.closest('.gadget-cell[data-gadget]'), sign = el.closest('.fsign'), plate = el.closest('.room .plate');
     if (el.closest('.room[data-theme="lobby"], .storey[data-fixed]')) return;   // the lobby is fixed
     if (cell) d = { kind: 'agent', id: cell.dataset.id, src: cell };
     else if (bot) d = { kind: 'bot', id: bot.dataset.bot, src: bot };
+    else if (gad) d = { kind: 'gadget', id: gad.dataset.gadget, src: gad };   // onto a desk: that agent's chat opens with it
     else if (sign) d = { kind: 'floor', id: sign.closest('.storey').dataset.floor, src: sign };
     else if (plate) d = { kind: 'room', id: plate.closest('.room').dataset.room, src: plate };
     if (!d) return;
@@ -474,7 +476,7 @@ if (!CHAT_ONLY) {
     const g = document.createElement('div');
     g.className = 'mw-ghost';
     const cv = drag.src.querySelector('canvas');
-    if ((drag.kind === 'agent' || drag.kind === 'bot') && cv) {
+    if ((drag.kind === 'agent' || drag.kind === 'bot' || drag.kind === 'gadget') && cv) {
       const c = document.createElement('canvas'), r = cv.getBoundingClientRect();
       c.width = cv.width; c.height = cv.height; c.style.width = r.width + 'px'; c.style.height = r.height + 'px';
       c.getContext('2d').drawImage(cv, 0, 0);
@@ -520,6 +522,7 @@ if (!CHAT_ONLY) {
   function dragTarget() {
     const d = drag, under = document.elementFromPoint(d.x, d.y);
     const storeys = [...document.querySelectorAll('#office .storey:not([data-fixed])')];
+    if (d.kind === 'gadget') { const cell = under?.closest('#office .cell[data-id]'); hot(cell); d.to = cell ? cell.dataset.id : null; return; }
     if (d.kind === 'agent' || d.kind === 'bot') {
       const room = under?.closest('#office .room:not([data-theme="lobby"])');
       hot(room); d.to = room ? room.dataset.room : null;
@@ -565,7 +568,7 @@ if (!CHAT_ONLY) {
     cancelAnimationFrame(drag.raf);
     drag.ghost?.remove(); drag.line?.remove();
     drag.src.classList.remove('mw-drag-src');
-    document.documentElement.classList.remove('mw-dragging', 'mw-drag-agent', 'mw-drag-bot', 'mw-drag-room', 'mw-drag-floor');
+    document.documentElement.classList.remove('mw-dragging', 'mw-drag-agent', 'mw-drag-bot', 'mw-drag-gadget', 'mw-drag-room', 'mw-drag-floor');
     hot(null);
     drag = null;
     if (window.mwDragging) { window.mwDragging = false; if (data) render(data); }
@@ -578,6 +581,7 @@ if (!CHAT_ONLY) {
     dragEnd();
     if (d.kind === 'agent') { const a = agentOf(d.id); if (a) moveAgent(a, d.to); }
     else if (d.kind === 'bot') { const b = botOf(d.id); if (b) moveBot(b, d.to); }
+    else if (d.kind === 'gadget') openWithGadget(d.to, d.id);
     else if (d.kind === 'room') {
       const f = floorOfRoom(d.id);   // index counts the other rooms, so "same place" = its own index on its own floor
       if (!(f && f.id === d.to.floor && f.rooms.indexOf(d.id) === d.to.index)) officeEdit('room_move', { id: d.id, floor: d.to.floor, index: d.to.index });

@@ -21,7 +21,8 @@ Bug reports and wishes are welcome as [issues](https://github.com/homofuturuslab
 
 Meowffice only ever talks to tmux through `tmux_io.py` (argv lists, no shell strings). On Windows the same calls go to
 **psmux**, a native multiplexer (ConPTY) that speaks the tmux command language. `tmux_io.py` looks for `psmux`, then
-`tmux`, then `pmux` on `PATH`; set `MEOWFFICE_TMUX=C:\path\to\psmux.exe` to choose one yourself.
+`tmux`, then `pmux` on `PATH`, then for a portable copy in a `psmux` folder next to the Meowffice folder
+(`..\psmux\psmux.exe`); set `MEOWFFICE_TMUX=C:\path\to\psmux.exe` to choose one yourself.
 
 | Area | macOS / Linux | Windows |
 |---|---|---|

@@ -143,6 +143,8 @@ const svg = (d) => `<svg width="18" height="18" viewBox="0 0 16 16" fill="none" 
 const ICO = {
   x: svg('<path d="M4 4l8 8M12 4l-8 8"/>'),
   min: svg('<path d="M3 12.5h10"/>'),   // "_": minimise a desktop chat window
+  max: svg('<path d="M3 3h10v10H3z"/>'),   // full view of a desktop chat window
+  restore: svg('<path d="M3 6h7v7H3z"/><path d="M6 6V3h7v7h-3"/>'),   // back from full view
   term: svg('<path d="M1.5 2.5h13v11h-13z"/><path d="M4 6l2.5 2L4 10M8.5 10.5H12"/>'),
   talk: svg('<path d="M1.5 2.5h13v8H7.5l-3 3v-3h-3z"/><path d="M5 6.5h6" stroke-width="1.5"/>'),
   info: svg('<path d="M8 2.5v1.5"/><path d="M6 7h2v6M5.5 13h5"/>'),
@@ -183,7 +185,9 @@ function setPh(key) {
   ta.style.setProperty('--ph-x', Math.round(x) + 'px');
   ta.style.setProperty('--ph-s', size + 'px');
 }
+let cwMaxOn = false;   // this desktop chat window is in full view (chatwin.js cwMax)
 function chatLabels() {
+  { const b = $('#chat-max'), k = cwMaxOn ? 'cw_restore' : 'cw_max'; b.hidden = !CHAT_ONLY; b.innerHTML = cwMaxOn ? ICO.restore : ICO.max; b.title = t(k); b.setAttribute('aria-label', t(k)); }
   // In a desktop chat window the header button minimises into the staff bar (chatwin.js); the phone popup closes.
   { const b = $('#chat-close'), k = CHAT_ONLY ? 'cw_min' : 'close'; b.innerHTML = CHAT_ONLY ? ICO.min : ICO.x; b.title = t(k); b.setAttribute('aria-label', t(k)); }
   $('#chat-info').innerHTML = ICO.info; $('#chat-info').title = t('info'); $('#chat-info').setAttribute('aria-label', t('info'));
@@ -270,12 +274,79 @@ chatWinPlace();   // desktop: resizable/movable window at its remembered place
   if (talks) chat.timer = setInterval(loadChat, 1500);
   if (innerWidth >= 768 || CHAT_ONLY) $('#chat-text').focus();
 }
+// ── Gadgets ──
+// EN: A gadget on the desk (office.js "Gadgets") shows in #chat-gadget, above the conversation; the chat below keeps
+//     working as before. The viewer code is imported only now (gadget3d.js + three.js). gadgetAsked() reads a short
+//     line such as "bring the 3D viewer" / "put it away" typed in the chat: that line changes the window and is not
+//     sent to the agent.
+// KO: 책상에 놓인 가젯(office.js "Gadgets")은 대화 위 #chat-gadget 에 뜨고, 아래 대화는 그대로 쓴다. 뷰어 코드는 이때 처음
+//     불러온다(gadget3d.js + three.js). gadgetAsked() 는 대화창에 친 "3D 뷰어 들고 와" / "치워" 같은 짧은 말을 읽는다:
+//     그 말은 창만 바꾸고 에이전트에게는 보내지 않는다.
+// JA: 机に置いたガジェット（office.js "Gadgets"）は会話の上の #chat-gadget に出て、下の会話はそのまま使える。ビューアのコードは
+//     この時に初めて読み込む（gadget3d.js + three.js）。gadgetAsked() は会話に打った「3D ビューア持ってきて」/「しまって」の
+//     ような短い一言を読む: その一言は窓を変えるだけで、エージェントには送らない。
+let gadgetView = null;   // {id, view} of the gadget now on screen
+let gadgetBust = 0;      // set by the reload button: the files are fetched again even if their time did not change
+function gadgetAttach(id) {
+  const g = (data?.gadgets || []).find((x) => x.id === id), c = chat, box = $('#chat-gadget');
+  if (!g || !c || !box) return false;
+  if (c.gadget === id) return true;
+  gadgetDetach();
+  c.gadget = id;
+  const name = typeof g.name === 'object' ? (tx(g.name) || g.id) : (g.name || g.id);
+  box.innerHTML = `<div class="gd-bar"><b>${esc(name)}</b>${(g.scenes || []).length > 1 ? `<select id="gd-scene" aria-label="${esc(t('gd_scene'))}">${g.scenes.map((s, i) => `<option value="${i}">${esc(typeof s.name === 'object' ? (tx(s.name) || s.file) : s.name)}</option>`).join('')}</select>` : ''}<span class="gd-file">${esc(g.file || '')}</span><span class="gd-st" id="gd-st"></span><button type="button" class="gd-ic" id="gd-reset" title="${esc(t('gd_reset'))}" aria-label="${esc(t('gd_reset'))}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8.2 8 3l6 5.2M4 7.4V13h3v-3h2v3h3V7.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button type="button" class="gd-ic" id="gd-reload" title="${esc(t('gd_reload'))}" aria-label="${esc(t('gd_reload'))}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.6v2.6h-2.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button type="button" class="gd-ic" id="gd-x" title="${esc(t('gd_off'))}" aria-label="${esc(t('gd_off'))}">✕</button></div><div class="gd-view" id="gd-view"></div>`;
+  box.hidden = false;
+  $('#gd-x').onclick = () => gadgetDetach();
+  // Reload: ask the server for the gadget again (new scenes, a replaced file) and open it afresh, without closing the chat.
+  $('#gd-reload').onclick = async () => {
+    try { const r = await fetch('api/office', { cache: 'no-store' }); if (r.ok) { const d = await r.json(); if (data && Array.isArray(d.gadgets)) data.gadgets = d.gadgets; } } catch { /* keep what we have */ }
+    if (chat !== c) return;
+    gadgetDetach(); gadgetBust = Date.now(); gadgetAttach(id);
+  };
+  const st = (s) => { const el = $('#gd-st'); if (el && chat === c && c.gadget === id) el.textContent = !s ? '' : s.startsWith('fail') ? t('gd_fail') + s.slice(4) : t('gd_loading') + s.slice(7); };
+  // Scenes: the gadget's own model, or one of several picked in the bar (the last pick is remembered on this device).
+  const scenes = (g.scenes || []).length > 1 ? g.scenes : [g], sel = $('#gd-scene');
+  const show = (i) => {
+    const s = scenes[i] || scenes[0], n = scenes.indexOf(s);
+    if (gadgetView) { try { gadgetView.view.dispose(); } catch { /* already gone */ } gadgetView = null; }
+    if (sel) sel.value = String(n);
+    box.querySelector('.gd-file').textContent = s.file || '';
+    st('loading');
+    const q = `api/gadget?id=${encodeURIComponent(id)}`;
+    import('./gadget3d.js').then((m) => {
+      if (chat !== c || c.gadget !== id || (sel && +sel.value !== n)) return;
+      const view = m.mount($('#gd-view'), { model: `${q}&f=model&s=${n}&v=${s.v || g.v || 0}.${gadgetBust}`, sky: g.sky ? `${q}&f=sky&v=${g.v || 0}.${gadgetBust}` : null, baked: s.baked, orbit: s.orbit, target: s.target, onState: st });
+      gadgetView = { id, view };
+      $('#gd-reset').onclick = () => view.reset();
+    }).catch(() => st('fail'));
+  };
+  if (sel) sel.onchange = () => { ls('mw.gadgetScene.' + id, sel.value); show(+sel.value); };
+  show(+(ls('mw.gadgetScene.' + id) || 0));
+  return true;
+}
+function gadgetDetach() {
+  if (gadgetView) { try { gadgetView.view.dispose(); } catch { /* already gone */ } gadgetView = null; }
+  const box = $('#chat-gadget');
+  if (box) { box.hidden = true; box.innerHTML = ''; }
+  if (chat) chat.gadget = null;
+}
+function gadgetAsked(text) {
+  const s = text.trim().toLowerCase(), list = data?.gadgets || [];
+  if (!list.length || s.length > 60 || s.includes('\n')) return null;
+  if (chat?.gadget && /(내려\s*놔|치워|갖다\s*놔|도로\s*넣어|put (it|that|the \S+( \S+)?) away|しまって|片付けて)/.test(s)) return 'off';
+  if (!/(들고\s*와|가져\s*와|갖고\s*와|가지고\s*와|꺼내\s*와|bring|fetch|grab|持ってきて|もってきて)/.test(s)) return null;
+  const flat = (x) => String(x).toLowerCase().replace(/\s/g, ''), sf = flat(s);
+  const names = (g) => [g.id, ...(typeof g.name === 'object' ? Object.values(g.name) : [g.name])].filter(Boolean).map(flat);
+  const hit = list.find((g) => names(g).some((n) => sf.includes(n)));
+  return hit ? hit.id : (list.length === 1 && /(툴|가젯|gadget|tool|ガジェット|ツール)/.test(s) ? list[0].id : null);
+}
 function closeChat() {
   if (!chat) return;
   const c = chat; chat = null;
   c.ro?.disconnect();
   clearInterval(c.timer); clearInterval(c.screenTimer); clearTimeout(c.fitT);
   if (c.resized) api('api/resize', { tmux: c.id, reset: true }).catch(() => {});
+  gadgetDetach();
   c.term.dispose();
   attClear();
   chatViewportWatch(false);
@@ -340,6 +411,9 @@ ime.addEventListener('blur', imeCommit);
 // keys). A drift caused by layout alone (the popup resized on return from another app, a prompt opening, the input
 // growing) is not a reader's choice, so it must not stop the view from following (reported 2026-12-01, iPhone).
 let logPinned = true;
+let logWatch = () => {};   // watch the bubbles of a fresh redraw for late height changes
+const imgDim = new Map();   // picture src → [width, height, log width] as last drawn
+const imgKey = (src) => (src.length > 300 ? src.length + ':' + src.slice(-80) : src);   // pasted thumbnails are long data: URLs
 {
   const log = $('#chat-log');
   let fromBottom = 0, handAt = 0;
@@ -357,6 +431,32 @@ let logPinned = true;
     log.scrollTop = logPinned ? log.scrollHeight : log.scrollHeight - log.clientHeight - fromBottom;
   }).observe(log);
   new MutationObserver(remember).observe(log, { childList: true });
+  // Pictures: a redraw rebuilds every <img>, and until each one is decoded again it has no height, so the log
+  // shrank and grew and the view jumped (worst on phones, in chats with many pictures; reported 2026-12-07).
+  // The size a picture was drawn at is remembered (imgDim) and written into the next redraw, so nothing moves.
+  // A picture seen for the first time still grows once: follow the bottom, or hold the reader's place.
+  log.addEventListener('load', (e) => {
+    const im = e.target; if (!im.classList || !im.classList.contains('cimg')) return;
+    const src = imgKey(im.getAttribute('src') || '');
+    const cs = getComputedStyle(im);
+    if (imgDim.size > 3000) imgDim.clear();
+    imgDim.set(src, [cs.width, cs.height, log.clientWidth]);
+  }, true);
+  // Anything that changes a bubble's height after it was drawn (a picture or video arriving, a group opening):
+  // follow the bottom while pinned, or hold the reader's place when the change is above the view. On an iPhone a
+  // video's height arrives late and pushed the newest messages out of sight (screen recording 2026-12-07).
+  let kidH = new WeakMap();
+  const kidRO = new ResizeObserver((ents) => {
+    if (log.hidden) return;
+    const top = log.getBoundingClientRect().top; let up = 0;
+    for (const e of ents) {
+      const h = e.contentRect.height, was = kidH.get(e.target); kidH.set(e.target, h);
+      if (was !== undefined && was !== h && e.target.getBoundingClientRect().top < top) up += h - was;
+    }
+    if (logPinned) log.scrollTop = log.scrollHeight;
+    else if (up) log.scrollTop += up;
+  });
+  logWatch = () => { kidRO.disconnect(); kidH = new WeakMap(); for (const el of log.children) kidRO.observe(el); };
 }
 
 // ── Bubble view ──
@@ -423,11 +523,12 @@ const readChat = (c) => getJSON('api/chat?tmux=' + encodeURIComponent(c.id) + (c
 // transcript), keeping the view where it was.
 $('#chat-log').addEventListener('scroll', () => {
   const c = chat, log = $('#chat-log');
-  if (!c || c.mode !== 'talk' || c.older || log.scrollTop > 60 || !c.full || c.limit >= 2000) return;
+  if (!c || c.mode !== 'talk' || c.older || c.loading || log.scrollTop > 60 || !c.full || c.limit >= 2000) return;
   c.older = true; c.limit = Math.min(2000, c.limit + 300); c.sig = '';
   const fromBottom = log.scrollHeight - log.scrollTop;
   loadChat().finally(() => { if (chat === c) { log.scrollTop = log.scrollHeight - fromBottom; c.older = false; } });
 }, { passive: true });
+const imgKeep = (src, lw) => { const d = imgDim.get(imgKey(src)); return d && d[2] === lw ? ` style="width:${d[0]};height:${d[1]}"` : ''; };
 async function loadChat() {
   const c = chat;
   if (!c || c.mode !== 'talk' || document.hidden) return;
@@ -475,6 +576,7 @@ async function loadChat() {
   c.sig = sig;
   const log = $('#chat-log');
   const stick = logPinned || log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  const lw = log.clientWidth, wasTop = log.scrollTop;
   const av = `<img class="av" src="${c.avatar}" alt="">`;
   const toolRow = (x) => `<div class="tl ${x.ok === true ? 'ok' : x.ok === false ? 'err' : 'run'}">⚙ ${esc(x.text)}</div>`;
   const open = new Set([...log.querySelectorAll('details.tg[open]')].map((el) => el.dataset.id));   // keep expanded groups open
@@ -492,7 +594,7 @@ async function loadChat() {
     const tm = `<span class="tm">${hhmm(x.ts)}</span>`;
     if (x.role === 's') return `<div class="note${x.err ? ' err' : ''}">${mdInline(x.text)}${tm}</div>`;   // reminders, notices, errors
     // Images (sent by Claude or pasted by you): small in the bubble, tap to enlarge
-    const imgs = (x.paths || []).map((p) => `<img class="cimg" src="api/img?p=${encodeURIComponent(p)}" alt="" loading="lazy">`).join('');
+    const imgs = (x.paths || []).map((p) => `<img class="cimg" src="api/img?p=${encodeURIComponent(p)}" alt="" loading="lazy"${imgKeep('api/img?p=' + encodeURIComponent(p), lw)}>`).join('');
     const imgRow = imgs ? `<div class="cimgs">${imgs}</div>` : '';
     if (x.role === 'u') return `<div class="msg u"><div class="bub2">${imgRow}${x.text ? md(x.text) : ''}${tm}</div></div>`;
     if (x.kind === 'image') return `<div class="msg a">${av}<div class="bub2">${imgRow}${x.text ? md(x.text) : ''}${tm}</div></div>`;
@@ -502,13 +604,15 @@ async function loadChat() {
   }).join('');
   html += wait.map((w) => `<div class="msg u pending"><div class="bub2">${md(w.text)}<span class="qs">${esc(t('qWait'))}</span></div></div>`).join('');
   // A message with pasted images shows the local thumbnails until the real transcript bubble takes over.
-  const qImgs = (q) => (q.imgs?.length ? `<div class="cimgs">${q.imgs.map((u) => `<img class="cimg" src="${esc(u)}" alt="">`).join('')}</div>` : '');
+  const qImgs = (q) => (q.imgs?.length ? `<div class="cimgs">${q.imgs.map((u) => `<img class="cimg" src="${esc(u)}" alt=""${imgKeep(u, lw)}>`).join('')}</div>` : '');
   html += c.queue.map((q, i) => `<div class="msg u pending${q.lost ? ' lost' : ''}"><div class="bub2">${qImgs(q)}${q.show !== undefined ? (q.show ? md(q.show) : '') : md(q.text)}<span class="qs">${esc(t(q.hold ? (c.box && !c.blocked ? 'qBox' : 'qHold') : q.lost ? 'qLost' : 'qWait'))}` +
     `${q.hold ? `<button type="button" data-q="re" data-i="${i}" title="${esc(t('qGo'))}" aria-label="${esc(t('qGo'))}">↑</button>` : ''}` +
     `${q.lost ? `<button type="button" data-q="re" data-i="${i}">↻</button>` : ''}${q.hold || q.lost ? `<button type="button" data-q="x" data-i="${i}">✕</button>` : ''}</span></div></div>`).join('');
   if (working) html += `<div class="msg a typing">${av}<div class="bub2"><span class="dots"><i></i><i></i><i></i></span>${esc(toolText(a.tool) || t('st_working'))}</div></div>`;
   log.innerHTML = html || `<div class="chat-empty">${esc(t('noChat'))}</div>`;
+  logWatch();
   if (stick) log.scrollTop = log.scrollHeight;
+  else if (!c.older && log.scrollTop !== wasTop) log.scrollTop = wasTop;   // new bubbles go below: the reader stays put
   renderPrompt(r.prompt);
   const pb = $('#chat-prompt');
   pb.classList.toggle('stuck', !!(c.stuck && !c.peek && !r.prompt));
@@ -1190,7 +1294,8 @@ function chatSubmit() {
   const ta = $('#chat-text'), text = ta.value, c = chat;
   ta.value = ''; ta.style.height = '';
   if (!c) return;
-  if (!text) { chatSend({ type: 'input', data: '\r' }); return; }          // empty box: just Enter
+  if (!text) { chatSend({ type: 'input', data: '\r' }); return; }
+  { const gq = gadgetAsked(text); if (gq) { if (gq === 'off') gadgetDetach(); else gadgetAttach(gq); return; } }   // "bring the 3D viewer": for the page, not for the agent          // empty box: just Enter
   if (c.mode !== 'talk') { sendText(text); return; }
   if (/^\/\S/.test(text)) { sendText(text); chatMode('term'); return; }   // a /command's screen never reaches the transcript → show the terminal
   // Text goes in through a tmux buffer (never truncated), Enter separately. Held while another screen owns the input.
@@ -1309,13 +1414,23 @@ $('#chat-form').addEventListener('submit', (e) => { e.preventDefault(); chatSubm
 // the on-screen keyboard never sends those. (Return alone does not tell: some on-screen keyboards give it a code.)
 let hwTypedAt = 0;
 $('#chat-text').addEventListener('keydown', (e) => { if (/^(Key|Digit|Space|Shift|Control|Alt|Meta|Arrow)/.test(e.code || '')) hwTypedAt = Date.now(); }, true);
-const softReturn = () => matchMedia('(pointer: coarse)').matches && Date.now() - hwTypedAt > HW_TRUST;
+// Key codes alone were not enough: on an iPhone the on-screen keyboard gives a code to some keys (space, Latin
+// letters, digits), so Return sent the message after those and made a new line after Korean text (reported
+// 2026-12-09). Now: on a phone-width touch screen Return is always a new line; on a wider one it is a new line
+// whenever the on-screen keyboard is visibly up (the window shrank), and only otherwise do key codes decide.
+// Ctrl/⌘+Enter always sends.
+const softUp = () => {
+  const vv = window.visualViewport;
+  return kbState === 'shown' || (!!vv && fullH > 0 && Math.min(innerHeight, vv.height) < fullH - 100)
+    || (vkOn() && navigator.virtualKeyboard.boundingRect.height > 0);
+};
+const softReturn = () => matchMedia('(pointer: coarse)').matches && ((IS_TOUCH && innerWidth < 768) || softUp() || Date.now() - hwTypedAt > HW_TRUST);
 const RAW = { ArrowUp: '\x1b[A', ArrowDown: '\x1b[B', ArrowLeft: '\x1b[D', ArrowRight: '\x1b[C', Escape: '\x1b', Backspace: '\x7f' };
 $('#chat-text').addEventListener('keydown', (e) => {
   if (e.isComposing || e.keyCode === 229) return;          // never interfere while an IME is composing
   // On-screen keyboard: Return makes a new line (the paw button sends), as in the Claude apps. A real keyboard keeps
   // Enter = send, Shift+Enter = new line.
-  if (e.key === 'Enter' && !e.shiftKey) { if (softReturn()) return; e.preventDefault(); chatSubmit(); return; }
+  if (e.key === 'Enter' && !e.shiftKey) { if (!(e.ctrlKey || e.metaKey) && softReturn()) return; e.preventDefault(); chatSubmit(); return; }
   if (e.target.value !== '') return;
   if (e.key === 'Backspace' && att.length && !attSend.busy) { e.preventDefault(); URL.revokeObjectURL(att.pop().url); attDraw(); return; }   // empty box: ⌫ drops the last chip
   let seq = RAW[e.key];

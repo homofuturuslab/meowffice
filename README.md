@@ -378,6 +378,11 @@ Right-click anything (long-press on a phone) to open its menu:
   you like, and the notice board.
 - **Bots.** Your own scripts show up as machines (arcade cabinets, mail sorters, servers …) by writing a small status
   JSON file. A failed bot raises a badge.
+- **Gadgets.** Something an agent works with while you talk. The first one is a **3D viewer**: list a `.glb` model
+  under `gadgets` in office.json and a small monitor stands in that room. Drag it onto an agent's desk (or click it
+  and choose who takes it, or use **Open with a gadget** in the agent's menu) and the model opens above that agent's
+  chat. Drag turns it, the wheel or a pinch zooms, right-drag or two fingers move it. A gadget can hold several
+  models ("scenes") to switch between. View only; three.js is loaded only when a viewer is opened.
 - **Walking around.** Idle agents leave by the lane behind their row of desks and go around the row's end. Nobody
   walks through a desk.
 
@@ -491,6 +496,7 @@ cp office.example.json office.json     # or ~/.config/meowffice/office.json
 | `concierge` | `{"agent": "<session>", "name": "…"}` links the lobby NPC to a resident agent. |
 | `bots` | `[{"id", "name", "category", "room", "status_file"}]`. A bot is anything that writes `{"state": "running|idle|failed|rest", "title": "…", "at": <unix time>}` to its status file. |
 | `board` | `{"room", "items": [{"label", "value" or "file" + "key", "sub", "color"}]}` — up to three numbers on a wall. Optional `"link"` (a path under `web/` or an http(s) address) and `"title"`: tapping the board opens that page over the office. |
+| `gadgets` | `[{"id", "kind": "viewer3d", "name", "room", "model": "~/scene.glb"}]` — a 3D viewer kept in a room. Optional: `"sky"` (a 360° picture, `.jpg` / `.png` / `.webp`: the background and the light), `"baked": true` (the model's colours are final, no tone mapping), `"orbit": [azimuth°, polar°, distance]` and `"target": [x, y, z]` for the first view, `"scene"` (a name for the gadget's own model) and `"scenes": [{"name", "model", "baked", "orbit", "target"}]` for more models in the same viewer (12 in all). Only the listed files are served. Plain `.glb` only (no Draco, meshopt or KTX2). |
 | `species` | The default office animals: `cat`, `dog`, `zoo`, `dino`, `ocean`, `toy`. |
 | `ui_theme` | Written by the page: the animals, city, weather place and light / dark shared by every device. |
 | `manager` | The office manager's empty tmux session: `false` turns it off, a string uses that session name instead of `office-manager`. |
@@ -645,6 +651,7 @@ support would cheer us on, meow. (The sponsor page is being set up.)
 - How it was made, with the story behind it, is on Medium: [Meowffice: A Pixel-Art Office for Your Claude Code Agents, Now Open Source](https://medium.com/@iamsupcat/meowffice-a-pixel-art-office-for-your-claude-code-agents-now-open-source-ai-agent-lab-30-25f96db8ab2b)
 - Fonts: [Galmuri](https://github.com/quiple/galmuri) by Lee Minseo — SIL Open Font License 1.1 (`web/fonts/OFL.md`)
 - Terminal: [xterm.js](https://github.com/xtermjs/xterm.js) — MIT
+- 3D viewer: [three.js](https://threejs.org) — MIT (`web/vendor/LICENSE-three.txt`)
 - All pixel art is drawn in code (`web/sprites.js`, `web/city.js`); there are no image assets.
 - Weather: [Open-Meteo](https://open-meteo.com) (no key; only a rounded location or the city you pick is sent).
 - Inspired by the pixel-art agent offices that appeared in 2025–26, especially [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents).

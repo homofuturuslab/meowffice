@@ -52,7 +52,7 @@ def _log() -> Path:
 
 def _env() -> dict:
     env = {"PATH": PATHS, "PYTHONUNBUFFERED": "1"}
-    for k in ("MEOWFFICE_HOME", "MEOWFFICE_CONFIG", "MEOWFFICE_TOKEN", "MEOWFFICE_ALLOWED_HOSTS"):
+    for k in ("MEOWFFICE_HOME", "MEOWFFICE_CONFIG", "MEOWFFICE_TOKEN", "MEOWFFICE_ALLOWED_HOSTS", "MEOWFFICE_TMUX"):
         if os.environ.get(k):
             env[k] = os.environ[k]
     return env

@@ -75,7 +75,7 @@ class QuietHTTPServer(ThreadingHTTPServer):
         self.server_port = port
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
 sys.path.insert(0, HERE)
@@ -85,7 +85,7 @@ import office_edit  # noqa: E402
 import winsys  # noqa: E402
 import remote  # noqa: E402
 import tmux_io  # noqa: E402
-from config import DATA, Config, Ledger, behaviour_of, new_path, sleep_of, wake_of  # noqa: E402
+from config import gadget_file, DATA, Config, Ledger, behaviour_of, new_path, sleep_of, wake_of  # noqa: E402
 from judge import Collector  # noqa: E402
 from sysmon import SysMon  # noqa: E402
 from transcripts import IMG_EXT, allow_image, chat_view, image_file  # noqa: E402
@@ -580,6 +580,12 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, app.sys.snapshot())
         if path == "/api/procs":
             return self.send(200, app.sys.procs())
+        if path == "/api/gadget":
+            # A gadget's own files: only the model / sky listed for it in office.json ("gadgets")
+            got = gadget_file(app.demo.office if app.demo else app.cfg.data, arg("id"), arg("f") or "model", int(arg("s")) if arg("s").isdigit() else 0)
+            if not got:
+                return self.send(404, {"error": "no such gadget file"})
+            return self.send(200, body=got[0], ctype=got[1], headers=(("Content-Security-Policy", "default-src 'none'"), ("Cache-Control", "private, max-age=3600")))
         if path == "/api/pic":
             # Pictures on a room wall: only files listed under that room in office.json ("pictures")
             try:

@@ -231,6 +231,9 @@ canvas { image-rendering: pixelated; image-rendering: crisp-edges; display: bloc
 .label .nm { font-size: var(--s12); font-weight: 700; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .label .st { font-size: var(--s12); opacity: .85; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cab-cell .label { max-width: calc(30px * var(--px)); }
+.gadget-cell { cursor: grab; }
+#office .cell.mw-drop-hot { outline: 4px solid #ffd84a; outline-offset: 2px; border-radius: 6px; }
+html.mw-drag-gadget #office .cell[data-id] { cursor: copy; }
 .cab-cell .label .nm { font-size: var(--s12); }
 
 /* Bubbles over the cats */
@@ -343,6 +346,18 @@ html[data-species="ocean"] .chat::after { top: -22px; right: 34px; width: 16px; 
 .chat-conn { margin-left: auto; width: 10px; height: 10px; border-radius: 2px; background: #7a5a3a; flex: none; }
 .chat-conn.on { background: #3fae5a; } .chat-conn.off { background: #d8452f; }
 .chat-x { border: 2px solid #2a1a12; background: var(--cream); color: #2a1a12; border-radius: 8px; padding: 4px 10px; font: inherit; font-size: var(--s12); font-weight: 700; cursor: pointer; }
+.chat-gadget { flex: 0 0 46%; min-height: 150px; display: flex; flex-direction: column; margin: 8px 8px 0; background: #121019; border: 3px solid #3a3550; border-radius: 8px; overflow: hidden; }
+.chat-gadget[hidden] { display: none; }
+.gd-bar { display: flex; align-items: center; gap: 8px; padding: 3px 6px 3px 10px; background: #24213a; color: var(--cream); font-family: var(--f14); font-size: var(--s12); }
+.gd-bar b { white-space: nowrap; }
+.gd-bar .gd-file, .gd-bar .gd-st { opacity: .65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.gd-bar .gd-file { flex: 1; }
+.gd-bar select { flex: none; max-width: 46%; min-height: 26px; padding: 1px 6px; background: #3a3550; color: var(--cream); border: 2px solid #55507a; border-radius: 6px; font: inherit; }
+.gd-bar button.gd-ic { width: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.gd-bar button.gd-ic svg { width: 16px; height: 16px; display: block; }
+.gd-bar button { flex: none; min-height: 26px; padding: 2px 9px; background: #3a3550; color: var(--cream); border: 2px solid #55507a; border-radius: 6px; font: inherit; cursor: pointer; }
+.gd-view { position: relative; flex: 1; min-height: 0; }
+@media (max-height: 560px) { .chat-gadget { flex-basis: 36%; min-height: 110px; } }
 .chat-screen { position: relative; flex: 1; min-height: 0; margin: 8px 8px 0; padding: 6px; background: #121019; border: 3px solid #3a3550; border-radius: 8px; }
 #chat-term { width: 100%; height: 100%; }
 #chat-term.loading { position: relative; }
@@ -357,7 +372,7 @@ html[data-species="ocean"] .chat::after { top: -22px; right: 34px; width: 16px; 
 .chat-head .chat-conn { margin-right: 2px; }
 .chat-head #chat-mode { margin-left: 0; }
 /* Bubble view lies over the terminal (the terminal stays underneath for size measurement) */
-.chat-log { position: absolute; inset: 0; overflow-y: auto; padding: 12px 10px; background: #121019; border-radius: 5px; display: flex; flex-direction: column; gap: 8px; overscroll-behavior: contain; }
+.chat-log { position: absolute; inset: 0; overflow-y: auto; padding: 12px 10px; background: #121019; border-radius: 5px; display: flex; flex-direction: column; gap: 8px; overscroll-behavior: contain; overflow-anchor: none; }   /* chat.js keeps the place itself (kidRO); Chrome's own scroll anchoring would add the same shift twice */
 .chat-log[hidden] { display: none; }
 .chat-log > * { flex: none; }
 details.tg { margin-left: 40px; }
@@ -970,6 +985,9 @@ html.mw-drag-agent #office .room, html.mw-drag-bot #office .room { outline: 2px 
 /* ── Minimised desktop chat windows (chatwin.js): the frame flies into its chip in the staff bar ── */
 .chatwin.cw-anim { transition: transform .25s ease-in-out, opacity .25s ease-in-out; }
 .chatwin.cw-min { visibility: hidden; pointer-events: none; }
+/* Full view (chatwin.js cwMax): fills the page; its own place and size stay in the inline style for the way back. */
+.chatwin.cw-max { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; }
+.chatwin.cw-max > .cw-grip { display: none; }
 .chip { position: relative; }
 .chip.cwmin::after { content: ""; position: absolute; left: 18%; right: 18%; bottom: 1px; height: 3px; border-radius: 2px; background: var(--primary); }
 .chip.cwmin { border-color: var(--primary); }

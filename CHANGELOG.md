@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.4.0 — 2026-12-14
+
+- **Gadgets**, a third kind of thing next to agents and bots: something an agent works with while you talk. The first one is a **3D viewer**. List a `.glb` model under `gadgets` in `office.json` and a small monitor stands in that room; drag it onto an agent's desk (or click it, or use **Open with a gadget** in the agent's menu) and the model opens above that agent's chat. Drag to turn, wheel or pinch to zoom, right-drag or two fingers to move; a 360° picture can be the sky and the light, and one viewer can hold up to 12 models ("scenes"). View only. Only the listed files are served, and three.js (MIT, in `web/vendor`) is loaded only when a viewer is opened.
+- **Bots** stay as they are and now sit beside gadgets in the README: any script that writes a small status file (`{"state": "running|idle|failed|rest", "title": "…", "at": <unix time>}`) shows up as a machine in its room (arcade cabinet, mail sorter, server …), with a mark when it fails. List it under `bots` in `office.json`.
+- Desktop chat windows have a **full view** button left of minimise (a double click on the window's header does the same); once more and the window is back at its place and size.
+- On a phone-sized touch screen the Return key in the chat box always makes a new line (the paw button sends); before, it depended on whether the on-screen keyboard was detected. Ctrl/⌘+Enter still sends.
+- Fixed: the chat jumped while pictures or videos in it were loading; it now keeps the bottom (or the place you are reading) as they take their size, and a picture keeps its size through redraws.
+- Windows: a portable psmux in a `psmux` folder next to the Meowffice folder is found without `PATH` (for PCs with no installer access).
+- Fixed: `--install` forgot `MEOWFFICE_TMUX`, so a server started at login could not find a tmux / psmux chosen that way.
+- Fixed: agents could end up drawn behind their chair backs after an idle agent started a walk on a floor that was not shown.
+
 ## v0.3.1 — 2026-12-06
 
 - macOS: the service that `--install` (and `brew services`) registers now runs as an interactive process (`ProcessType` `Interactive`), so the office keeps answering while something heavy uses every core. Run `python3 server.py --install` again (or `brew services restart meowffice`) to pick it up.

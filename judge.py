@@ -381,7 +381,7 @@ class Collector:
         # JA: 空き部屋も常に表示する（「空き部屋」）。誰が接続していてもフロアの順番と番号が変わらない（以前は空の既定の部屋を
         #     隠していたので、エージェントの出入りでフロアがずれた）。
         rooms_out, floors_out = with_lobby(rooms, floors)
-        snap = {"t": time.time(), "rooms": rooms_out, "floors": floors_out, "concierge": self.cfg.concierge(), "agents": agents, "bots": bots,
+        snap = {"t": time.time(), "rooms": rooms_out, "floors": floors_out, "concierge": self.cfg.concierge(), "agents": agents, "bots": bots, "gadgets": self.cfg.gadgets(),
                 "board": self._board(rooms), "decisions": {"bySession": by_session}, "fails": self.fails(),
                 "tmux": tmux_io.available(), "configError": self.cfg.error, "species": self.cfg.species(),
                 "uiTheme": self.cfg.ui_theme(),

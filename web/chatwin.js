@@ -67,16 +67,18 @@ function cwFront(w, focusChild) {
   chatWins.forEach((x) => x.el.classList.toggle('front', x === w));
   if (focusChild) { try { w.frame.focus(); } catch { /* ignore */ } cwTell(w, { chatWin: 'focus' }); }
 }
-function openChatWin(a, mode) {
+function openChatWin(a, mode, gadget) {
   const have = chatWins.get(a.id);
-  if (have) { if (have.min) cwRestore(have); else cwFront(have, true); if (mode) cwTell(have, { chatWin: 'mode', mode }); return; }
+  if (have) { if (have.min) cwRestore(have); else cwFront(have, true); if (mode) cwTell(have, { chatWin: 'mode', mode }); if (gadget) cwTell(have, { chatWin: 'gadget', id: gadget }); return; }
   closeSheet();
   if (chatWins.size >= CW_MAX) {   // too many: the oldest goes
     const old = [...chatWins.values()].sort((x, y) => x.at - y.at)[0];
     closeChatWin(old.id);
   }
   markSeen(a.id); if (data) render(data);   // its report (!) counts as seen
-  const { w, h, x: sx, y: sy } = cwSize(), W = innerWidth, H = innerHeight;
+  const W = innerWidth, H = innerHeight;
+  let { w, h, x: sx, y: sy } = cwSize();
+  if (gadget) { w = Math.min(W - 8, Math.max(w, 620)); h = Math.min(H - 8, Math.max(h, 780)); }   // room for the gadget's screen above the conversation
   let x, y;
   const last = cwLast && chatWins.get(cwLast);
   if (last) { x = last.el.offsetLeft + CW_STEP; y = last.el.offsetTop + CW_STEP; }
@@ -86,7 +88,7 @@ function openChatWin(a, mode) {
   const el = document.createElement('div');
   el.className = 'chatwin';
   Object.assign(el.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
-  const q = new URLSearchParams({ chatonly: a.id, lang, ...(mode ? { mode } : {}) });
+  const q = new URLSearchParams({ chatonly: a.id, lang, ...(mode ? { mode } : {}), ...(gadget ? { gadget } : {}) });
   el.innerHTML = `<iframe title="${esc(a.name)}" src="${location.pathname}?${q}"></iframe>${['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((d) => `<span class="cw-grip cw-${d}" data-dir="${d}" aria-hidden="true"></span>`).join('')}`;
   const win = { id: a.id, el, frame: el.querySelector('iframe'), at: Date.now() };
   chatWins.set(a.id, win); cwLast = a.id;
@@ -96,6 +98,16 @@ function openChatWin(a, mode) {
   el.querySelectorAll('.cw-grip').forEach((g) => g.addEventListener('mousedown', (e) => cwResize(win, e, g.dataset.dir)));
   // Clicks on the frame itself (outside the iframe) also bring it to the front.
   el.addEventListener('mousedown', () => cwFront(win, false));
+}
+// Full view: the window fills the page (style.css .cw-max) and goes back to the place and size it had. The header
+// button left of "_" and a double click on the header ask for it; the window is told so its button can change.
+function cwMax(w, on) {
+  if (!w || w.close || chatWins.get(w.id) !== w) return;
+  on = on === undefined ? !w.max : !!on;
+  if (on === !!w.max) return;
+  w.max = on;
+  w.el.classList.toggle('cw-max', on);
+  cwTell(w, { chatWin: 'max', on });
 }
 // Ask the window to close itself (so it can tidy up: resize reset, timers); remove it in any case shortly after.
 function closeChatWin(id) {
@@ -111,6 +123,7 @@ function closeChatWin(id) {
   if (cwLast === id) cwLast = cwTop()?.id || null;
 }
 function cwSave(w) {
+  if (w.max) return;   // full view is not a size to remember
   const b = w.el;
   ls(w.key || 'mw.chatwin', JSON.stringify({ x: b.offsetLeft, y: b.offsetTop, w: b.offsetWidth, h: b.offsetHeight }));
 }
@@ -155,11 +168,13 @@ addEventListener('message', (e) => {
   const m = e.data;
   if (m.chatWin === 'close') closeChatWin(w.id);
   else if (m.chatWin === 'min') cwMinimise(w);
+  else if (m.chatWin === 'max') cwMax(w);
   else if (m.chatWin === 'focus') cwFront(w, false);
   else if (m.chatWin === 'info') openAgent(w.id);
   else if (m.chatWin === 'drag') {
     if (m.phase === 'start') {
       cwFront(w, false);
+      if (w.max) return;   // a full-view window stays put
       cwDrag = { w, sx: m.sx, sy: m.sy, x: w.el.offsetLeft, y: w.el.offsetTop };
       cwBusy(true);
       addEventListener('mousemove', cwDragMove); addEventListener('mouseup', cwDragEnd);
@@ -185,7 +200,8 @@ function chatOnlyBoot(d) {
   cwBooted = true;
   const a = d.agents.find((x) => x.id === CHAT_ONLY) || { id: CHAT_ONLY, name: CHAT_ONLY, kind: 'shell', state: 'idle' };
   const mode = new URLSearchParams(location.search).get('mode');   // 'term': opened as "Open terminal view" (arrange.js)
-  openChat(a).then(() => { if (mode === 'term' && chat) chatMode('term'); });
+  const gadget = new URLSearchParams(location.search).get('gadget');   // opened with a gadget on the desk (office.js "Gadgets")
+  openChat(a).then(() => { if (mode === 'term' && chat) chatMode('term'); if (gadget && chat) gadgetAttach(gadget); });
 }
 function cwCloseSelf() { closeChat(); cwUp({ chatWin: 'close' }); }
 if (CHAT_ONLY) {
@@ -199,13 +215,17 @@ if (CHAT_ONLY) {
       if (FONT_MODES.includes(m.font)) { fontMode = m.font; applyFont(); }
       if (TEXT_SIZES.includes(m.size)) { textSize = m.size; applyTextSize(); }
     }
+    else if (m.chatWin === 'max') { cwMaxOn = !!m.on; chatLabels(); }
     else if (m.chatWin === 'theme') { if (m.theme) document.documentElement.dataset.theme = m.theme; else delete document.documentElement.dataset.theme; }
+    else if (m.chatWin === 'gadget' && chat) gadgetAttach(m.id);
     else if (m.chatWin === 'mode' && chat && (m.mode === 'term' || m.mode === 'talk')) chatMode(m.mode);
     else if (m.chatWin === 'focus' && chat) {
       if (chat.mode === 'talk') $('#chat-text').focus({ preventScroll: true }); else chat.term.focus();
     }
   });
   $('#chat-close').addEventListener('click', () => cwUp({ chatWin: 'min' }));   // "_": minimise into the staff bar
+  $('#chat-max').addEventListener('click', () => cwUp({ chatWin: 'max' }));     // full view / back to its size
+  $('#chat > .chat-head').addEventListener('dblclick', (e) => { if (!e.target.closest('button, a, input')) cwUp({ chatWin: 'max' }); });
   addEventListener('pointerdown', () => cwUp({ chatWin: 'focus' }), true);
   addEventListener('focusin', () => cwUp({ chatWin: 'focus' }));
   document.addEventListener('keydown', (e) => {
@@ -311,6 +331,7 @@ function cwRestore(w) {
 function cwArrange(kind) {
   const list = cwVisible().sort((a, b) => a.at - b.at);   // minimised windows stay in the bar
   if (!list.length) return;
+  list.forEach((w) => cwMax(w, false));
   const top = ($('.top')?.getBoundingClientRect().bottom || 0) + 4, bottom = innerHeight - 8, left = 8, right = innerWidth - 8;
   const MW = 428, MH = 340 + CW_EAR;
   if (kind === 'tile') {

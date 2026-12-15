@@ -121,7 +121,7 @@ const ROAM = new Map();   // agent id → plan {start, out, act, end, from, to, 
 const ROAM_SPEED = 3;     // base px per frame while walking
 function roamOK(c) {
   const a = c.item;
-  return !a.npc && !reduced && !window.mwDragging && a.state === 'idle' && !a.panic && !need(a) && c.el.isConnected &&
+  return !a.npc && !reduced && !window.mwDragging && a.state === 'idle' && !a.panic && !need(a) && c.el.isConnected && c.el.offsetWidth > 0 &&
     c.el.closest('.room')?.dataset.theme !== 'lounge';
 }
 function roamEnd(id) {
@@ -154,7 +154,9 @@ function roamSpots(floor, P) {
   // Things on a desk (laptop, mug, bubble, badge, name label) take the desk's own floor line; the chair behind it has its
   // own (its seat, 23 art px down), so an agent walking back to the seat stands in front of the chair, behind the desk.
   // The cell itself gets no z-index (that would make it one layer), its children do.
-  for (const [, y0, , y1, el] of spots.blocks) {
+  // A floor that is not shown (another floor is open) measures 0 everywhere: keep the depths it had, or the chair
+  // (0 + its seat line) would end up in front of the desk and the agent (0).
+  if (W && H) for (const [, y0, , y1, el] of spots.blocks) {
     el.style.zIndex = '';
     for (const ch of el.children) ch.style.zIndex = ch.classList.contains('chair') ? roamDepth(y0 + 23 * P) : roamDepth(y1);
   }
@@ -462,6 +464,66 @@ function updateConcierge(c, d) {
   c.el.setAttribute('aria-label', c.el.title);
   draw(c);
 }
+// ── Gadgets ──
+// EN: A third kind of thing next to agents and bots: something an agent works with while you talk — the first one is
+//     a 3D viewer. A gadget is kept in a room (office.json "gadgets") and is not a program or a session. Put it on an
+//     agent's desk and that agent's chat opens with the gadget's screen above the conversation (chat.js "Gadgets").
+//     Three ways: drag it onto a desk (arrange.js), the agent's menu → "Open with a gadget", or say "bring the 3D
+//     viewer" in the chat. Clicking the gadget asks who takes it. (Called a gadget, not a tool: "tool" already means
+//     what an agent calls through MCP.)
+// KO: 에이전트·봇에 이은 세 번째 물건이다: 에이전트와 이야기하면서 같이 보는 것(첫 번째는 3D 뷰어). 방에 보관하고(office.json
+//     "gadgets") 프로그램도 세션도 아니다. 에이전트 책상에 놓으면 그 에이전트의 대화창이 가젯 화면을 위에 얹고 열린다(chat.js
+//     "Gadgets"). 방법 셋: 책상에 끌어다 놓기(arrange.js), 에이전트 메뉴 → "가젯 들고 열기", 대화창에서 "3D 뷰어 들고 와".
+//     가젯을 누르면 누구에게 줄지 묻는다. ("툴"이 아니라 가젯: 툴은 에이전트가 MCP 로 부르는 도구를 이미 뜻한다.)
+// JA: エージェント・ボットに続く 3 つ目のもの: エージェントと話しながら一緒に見るもの（最初は 3D ビューア）。部屋に置いておき
+//     （office.json "gadgets"）、プログラムでもセッションでもない。机に置くと、そのエージェントの会話窓がガジェットの画面を上に載せて
+//     開く（chat.js "Gadgets"）。方法は 3 つ: 机へドラッグ（arrange.js）、エージェントのメニュー →「ガジェットを持って開く」、
+//     会話で「3D ビューア持ってきて」。ガジェットを押すと誰に渡すかを聞く。
+const gadgetOf = (id) => (data?.gadgets || []).find((g) => g.id === id);
+const gadgetName = (g) => (typeof g.name === 'object' ? (tx(g.name) || g.id) : g.name || g.id);
+const gadgetRoom = (g, d) => (d.rooms.some((r) => r.id === g.room && r.theme !== 'lobby') ? g.room : (d.rooms.find((r) => r.theme !== 'lobby') || {}).id);
+function drawGadget(ctx) {   // a small screen on a stand showing a wire cube, on a low table
+  const R = (c, x, y, w, h) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
+  ctx.clearRect(0, 0, 24, 36);
+  R('#1d1b26', 2, 7, 20, 18); R('#2f3b5c', 3, 8, 18, 16);
+  R('#7fe0ff', 11, 11, 7, 1); R('#7fe0ff', 17, 11, 1, 7); R('#7fe0ff', 11, 17, 7, 1); R('#7fe0ff', 11, 11, 1, 7);
+  R('#7fe0ff', 9, 13, 2, 1); R('#7fe0ff', 15, 13, 2, 1); R('#7fe0ff', 15, 19, 2, 1);
+  R('#ffd84a', 7, 14, 7, 1); R('#ffd84a', 13, 14, 1, 7); R('#ffd84a', 7, 20, 7, 1); R('#ffd84a', 7, 14, 1, 7);
+  R('#1d1b26', 10, 25, 4, 3); R('#1d1b26', 6, 28, 12, 2);
+  R('#8a6f55', 2, 30, 20, 2); R('#5e4a39', 4, 32, 2, 4); R('#5e4a39', 18, 32, 2, 4);
+}
+function makeGadgetCell(g) {
+  const el = document.createElement('button');
+  el.className = 'cell cab-cell gadget-cell';
+  el.dataset.gadget = g.id;
+  const cv = canvas('cab', S.CAB_W, S.CAB_H);
+  el.append(cv);
+  el.insertAdjacentHTML('beforeend', '<span class="label"><span class="nm"></span><span class="st"></span></span>');
+  el.querySelector('.nm').textContent = gadgetName(g);
+  el.querySelector('.st').textContent = t('gd_kind_' + g.kind);
+  el.title = `${gadgetName(g)} — ${t('gd_hint')}`;
+  el.setAttribute('aria-label', el.title);
+  el.addEventListener('click', (e) => gadgetPick(g.id, e));
+  paint(cv, (c) => drawGadget(c));
+  return el;
+}
+// Click: who takes it? Awake agents, the ones in the gadget's own room first.
+function gadgetPick(id, e) {
+  const g = gadgetOf(id);
+  if (!g || !data || typeof openMenu !== 'function') return;
+  const room = gadgetRoom(g, data), up = data.agents.filter((a) => a.state !== 'sleep' && !a.hidden);
+  const list = [...up.filter((a) => a.room === room), ...up.filter((a) => a.room !== room)];
+  if (!list.length) { toast(t('gd_none')); return; }
+  const r = e.currentTarget.getBoundingClientRect();
+  openMenu(t('gd_pick', { name: gadgetName(g) }), list.map((a) => ({ label: a.name, act: () => openWithGadget(a.id, id) })), e.clientX || r.left, e.clientY || r.bottom);
+}
+function openWithGadget(aid, gid) {
+  const a = data?.agents.find((x) => x.id === aid), g = gadgetOf(gid);
+  if (!a || !g) return;
+  if (a.state === 'sleep') { toast(t('gd_asleep', { name: a.name })); return; }
+  if (deskChat()) openChatWin(a, null, gid);
+  else openChat(a).then(() => gadgetAttach(gid));
+}
 function makeBotCell(b) {
   const el = document.createElement('button');
   el.className = 'cell cab-cell';
@@ -767,7 +829,7 @@ function render(d) {
   const bots = d.bots;
   const fl = floorsOf(d);
   const sig = [lang, artScale, d.concierge?.agent || '', d.rooms.map((r) => r.id + ':' + r.theme + ':' + (r.pictures || 0) + '.' + (r.picv || 0) + ':' + JSON.stringify(r.name ?? '') + ':' + (by[r.id] || []).map((a) => a.id + (a.state === 'sleep' ? 'z' : '')).join(',')).join('|'),
-    bots.map((b) => b.id + b.room).join(','), JSON.stringify(d.board || ''), d.sys?.gpu, JSON.stringify(fl), offDuty.map((a) => a.id).join(',')].join('#');
+    bots.map((b) => b.id + b.room).join(','), (d.gadgets || []).map((g) => g.id + g.room + JSON.stringify(g.name)).join(','), JSON.stringify(d.board || ''), d.sys?.gpu, JSON.stringify(fl), offDuty.map((a) => a.id).join(',')].join('#');
   const office = $('#office');
   // While something is being dragged (arrange.js) the rooms are not rebuilt; the drop re-renders.
   if (sig !== roomSig && !window.mwDragging) {
@@ -825,6 +887,9 @@ function render(d) {
         // Bots start on their own row, below the cats.
         if (roomBots.length && desks.children.length) desks.insertAdjacentHTML('beforeend', '<span class="row-break" aria-hidden="true"></span>');
         roomBots.forEach((b) => desks.append(makeBotCell(b)));
+        const roomGadgets = (d.gadgets || []).filter((g) => gadgetRoom(g, d) === r.id);
+        if (roomGadgets.length && desks.children.length && !roomBots.length) desks.insertAdjacentHTML('beforeend', '<span class="row-break" aria-hidden="true"></span>');
+        roomGadgets.forEach((g) => desks.append(makeGadgetCell(g)));
         if (!desks.children.length) desks.innerHTML = `<span class="empty">${esc(t('empty'))}</span>`;
         // Floor props (plants, cat tower): decoration only, hidden from screen readers.
         (th.floorDeco || []).forEach(([where, what], i) => {

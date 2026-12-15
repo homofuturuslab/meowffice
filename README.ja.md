@@ -360,6 +360,11 @@ MCP サーバーを接続してください。
 - **壁の装置。** 管理室の CPU / GPU / RAM メーターとプロセス一覧、好きな数字を出す数字ボード、掲示板があります。
 - **ボット。** 自作のスクリプトが小さな状態 JSON を書き出すと、そのスクリプトが機械（ゲーム機、郵便仕分け機、サーバー …）として表示されます。
   失敗したときはバッジが付きます。
+- **ガジェット。** 会話のあいだエージェントが手元で使う道具です。最初のガジェットは **3D ビューア**です。office.json の `gadgets` に
+  `.glb` モデルを書くと、その部屋に小さなモニターが置かれます。エージェントの机へドラッグするか、クリックして渡す相手を選ぶか、
+  エージェントのメニューの**ガジェットを持って開く**を使うと、そのエージェントの会話の上にモデルが開きます。ドラッグで回転、
+  ホイール・ピンチで拡大、右ドラッグ・2 本指で移動します。1 つのガジェットに複数のモデル（「シーン」）を入れて切り替えられます。
+  表示専用です。three.js はビューアを開いたときだけ読み込みます。
 - **歩き回る。** ひまなエージェントは、机の列の後ろの通路から出て、列の端を回って進みます。机を突き抜けることはありません。
 
 変更はすべて、すぐに office.json に保存されます。
@@ -472,6 +477,7 @@ cp office.example.json office.json     # または ~/.config/meowffice/office.js
 | `concierge` | `{"agent": "<セッション>", "name": "…"}`。ロビーの案内係を常駐エージェントにつなぎます。 |
 | `bots` | `[{"id", "name", "category", "room", "status_file"}]`。状態ファイルに `{"state": "running|idle|failed|rest", "title": "…", "at": <UNIX 時刻>}` を書き出すものなら、何でもボットとして扱えます。 |
 | `board` | `{"room", "items": [{"label", "value" または "file" + "key", "sub", "color"}]}`。壁に数字を最大 3 つ表示します。`"link"`（`web/` 以下のパスか http(s) のアドレス）と `"title"` を書くと、ボードを押したときにそのページがオフィスの上に開きます。 |
+| `gadgets` | `[{"id", "kind": "viewer3d", "name", "room", "model": "~/scene.glb"}]`。部屋に置く 3D ビューアです。任意：`"sky"`（360° 画像、`.jpg` / `.png` / `.webp`。背景と光になります）、`"baked": true`（モデルの色をそのまま出します）、最初の視点 `"orbit": [方位°, 仰角°, 距離]`・`"target": [x, y, z]`、`"scene"`（ガジェット自身のモデルの名前）、同じビューアにモデルを追加する `"scenes": [{"name", "model", "baked", "orbit", "target"}]`（合わせて 12 個まで）。書いたファイルだけを配信します。圧縮していない `.glb` だけ開けます（Draco・meshopt・KTX2 は不可）。 |
 | `species` | 既定のオフィスの動物です。`cat`、`dog`、`zoo`、`dino`、`ocean`、`toy` から選びます。 |
 | `ui_theme` | 画面が書き込む項目です。すべての端末で共有する動物、街、天気の場所、ライト・ダークが入ります。 |
 | `manager` | オフィス管理人の空の tmux セッションです。`false` にすると作らず、文字列を書くと `office-manager` の代わりにそのセッション名を使います。 |
@@ -622,6 +628,7 @@ Meowffice は MIT ライセンスだにゃ。好きなだけ手を入れて、�
 - 作った過程と裏話は Medium（英語）に書きました: [Meowffice: A Pixel-Art Office for Your Claude Code Agents, Now Open Source](https://medium.com/@iamsupcat/meowffice-a-pixel-art-office-for-your-claude-code-agents-now-open-source-ai-agent-lab-30-25f96db8ab2b)
 - フォント：Lee Minseo さんの [Galmuri](https://github.com/quiple/galmuri) — SIL Open Font License 1.1（`web/fonts/OFL.md`）
 - ターミナル：[xterm.js](https://github.com/xtermjs/xterm.js) — MIT
+- 3D ビューア：[three.js](https://threejs.org) — MIT（`web/vendor/LICENSE-three.txt`）
 - ドット絵はすべてコードで描いています（`web/sprites.js`、`web/city.js`）。画像ファイルは使っていません。
 - 天気：[Open-Meteo](https://open-meteo.com)（キー不要。丸めた位置か選んだ街だけを送ります）
 - 2025–26 年に現れたドット絵のエージェントオフィス、とくに [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents) から着想を得ました。

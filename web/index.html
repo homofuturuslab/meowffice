@@ -86,8 +86,11 @@
     <span class="chat-conn" id="chat-conn"></span>
     <button class="chat-x" id="chat-info"></button>
     <button class="chat-x" id="chat-mode" hidden></button>
+    <button class="chat-x" id="chat-max" hidden></button>
     <button class="chat-x" id="chat-close"></button>
   </header>
+  <!-- A gadget put on this desk (a 3D viewer …) shows here, above the conversation (chat.js "Gadgets") -->
+  <div class="chat-gadget" id="chat-gadget" hidden></div>
   <div class="chat-screen"><div id="chat-term"></div>
     <!-- Phone typing into the terminal: compose here, send only the difference (IME bridge) -->
     <textarea id="chat-ime" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" hidden></textarea>

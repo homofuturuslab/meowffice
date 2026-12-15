@@ -143,6 +143,95 @@ def room_pictures(r) -> list[str]:
     return [x for x in p if isinstance(x, str) and Path(x).suffix.lower() in PIC_EXT][:PIC_MAX_N]
 
 
+GADGET_KINDS = ("viewer3d",)
+GADGET_FILES = {"model": {".glb": "model/gltf-binary"},
+                "sky": {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}}
+GADGET_MAX_BYTES = 400_000_000
+
+
+def gadgets_of(d) -> list[dict]:
+    """office.json "gadgets": things kept in a room that open above an agent's chat (web/chat.js "Gadgets").
+    [{id, kind: "viewer3d", name, room, model: "~/x.glb", sky?: "~/sky.jpg", baked?: true,
+      orbit?: [azimuth, polar, distance], target?: [x, y, z]}]. Entries that do not look right are skipped."""
+    out = []
+    for g in (d.get("gadgets") if isinstance(d, dict) else None) or []:
+        if not isinstance(g, dict) or not re.match(r"^[a-z0-9_-]{1,32}$", str(g.get("id") or "")) or g.get("kind") not in GADGET_KINDS:
+            continue
+        if not isinstance(g.get("model"), str) or Path(g["model"]).suffix.lower() not in GADGET_FILES["model"]:
+            continue
+        if any(x["id"] == g["id"] for x in out):
+            continue
+        out.append(g)
+    return out[:24]
+
+
+def _gadget_path(g, key: str):
+    p = g.get(key)
+    if not isinstance(p, str) or key not in GADGET_FILES or Path(p).suffix.lower() not in GADGET_FILES[key]:
+        return None
+    return Path(p).expanduser()
+
+
+def gadget_public(g) -> dict:
+    """What the page gets: no paths, only the file name and the newest change time (a replaced file is loaded again)."""
+    def nums(v, n):
+        ok = isinstance(v, list) and len(v) == n and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v)
+        return [float(x) for x in v] if ok else None
+    v = 0
+    for k in GADGET_FILES:
+        p = _gadget_path(g, k)
+        try:
+            v = max(v, int(p.stat().st_mtime)) if p else v
+        except OSError:
+            pass
+    name = g.get("name")
+    o = {"id": g["id"], "kind": g["kind"], "name": name if isinstance(name, dict) else str(name or g["id"])[:40],
+         "room": str(g.get("room") or ""), "file": Path(g["model"]).name, "sky": _gadget_path(g, "sky") is not None,
+         "baked": g.get("baked") is True, "v": v}
+    for k, n in (("orbit", 3), ("target", 3)):
+        if nums(g.get(k), n):
+            o[k] = nums(g.get(k), n)
+    sc = gadget_scenes(g)
+    if len(sc) > 1:          # several models to choose from in the viewer's bar; scene 0 is the gadget's own "model"
+        o["scenes"] = []
+        for s in sc:
+            nm = s.get("scene") if s is g else s.get("name")
+            e = {"name": nm if isinstance(nm, dict) else str(nm or Path(s["model"]).stem)[:40], "file": Path(s["model"]).name,
+                 "baked": s.get("baked") is True}
+            for k, n in (("orbit", 3), ("target", 3)):
+                if nums(s.get(k), n):
+                    e[k] = nums(s.get(k), n)
+            try:
+                e["v"] = int(_gadget_path(s, "model").stat().st_mtime)
+            except OSError:
+                e["v"] = 0
+            o["scenes"].append(e)
+    return o
+
+
+def gadget_scenes(g) -> list[dict]:
+    """The gadget itself (its "model") followed by its extra "scenes": [{name, model, baked?, orbit?, target?}] (up to 12)."""
+    more = [s for s in (g.get("scenes") if isinstance(g.get("scenes"), list) else [])
+            if isinstance(s, dict) and _gadget_path(s, "model") is not None]
+    return [g] + more[:11]
+
+
+def gadget_file(d, gid: str, key: str, scene: int = 0) -> tuple | None:
+    """(bytes, content type) of a gadget's model (of one of its scenes) or sky, or None. Only files listed in
+    office.json are ever read."""
+    for g in gadgets_of(d):
+        if g["id"] == gid:
+            sc = gadget_scenes(g)
+            p = _gadget_path(sc[scene] if key == "model" and 0 <= scene < len(sc) else g, key)
+            try:
+                if p and p.is_file() and p.stat().st_size <= GADGET_MAX_BYTES:
+                    return p.read_bytes(), GADGET_FILES[key][p.suffix.lower()]
+            except OSError:
+                pass
+            return None
+    return None
+
+
 def picture_file(raw_rooms, rid: str, i: int) -> tuple | None:
     """(bytes, content type) of picture i of room rid, or None. Only files listed in office.json are ever read."""
     for r in raw_rooms or []:
@@ -333,6 +422,9 @@ class Config:
 
     def manager(self) -> str:
         return manager_of(self.data)
+
+    def gadgets(self) -> list[dict]:
+        return [gadget_public(g) for g in gadgets_of(self.data)]
 
     def bots(self) -> list[dict]:
         return [b for b in self.data.get("bots") or [] if isinstance(b, dict) and b.get("id")]

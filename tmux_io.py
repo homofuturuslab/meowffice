@@ -35,6 +35,12 @@ def _find_tmux() -> str:
             p = shutil.which(n)
             if p:
                 return p
+        # A portable copy: psmux unpacked next to the Meowffice folder (..\psmux\psmux.exe), nothing on PATH.
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for n in ("psmux.exe", "tmux.exe"):
+            p = os.path.join(here, "psmux", n)
+            if os.path.isfile(p):
+                return p
         return "psmux"
     # Non-login shells (launch agents, IDEs) often lack Homebrew's bin dir on PATH.
     for p in (shutil.which("tmux"), "/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"):

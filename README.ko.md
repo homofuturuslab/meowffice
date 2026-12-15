@@ -371,6 +371,11 @@ python3 mcp_server.py --install opencode    # opencode
   나옵니다(누르면 전체 명단이 열립니다).
 - **벽 장치.** 관리실의 CPU / GPU / RAM 계기와 프로세스 목록, 원하는 숫자를 올리는 숫자판, 게시판이 있습니다.
 - **봇.** 직접 만든 스크립트가 작은 상태 JSON 을 쓰면 기계(오락기, 우편 분류기, 서버 …)로 나옵니다. 실패하면 표시가 뜹니다.
+- **가젯.** 대화하는 동안 에이전트가 들고 쓰는 물건입니다. 첫 가젯은 **3D 뷰어**입니다. office.json 의 `gadgets` 에 `.glb` 모델을
+  적으면 그 방에 작은 모니터가 놓입니다. 에이전트 책상으로 끌어다 놓거나, 눌러서 누구에게 줄지 고르거나, 에이전트 메뉴의
+  **가젯 들고 열기**를 쓰면 그 에이전트의 대화 위에 모델이 열립니다. 끌면 돌리고, 휠·두 손가락으로 확대하고, 오른쪽 끌기·두
+  손가락으로 옮깁니다. 가젯 하나에 모델을 여러 개("장면") 넣어 바꿔 볼 수 있습니다. 보기 전용이며, three.js 는 뷰어를 열 때만
+  불러옵니다.
 - **돌아다니기.** 쉬는 에이전트는 책상 줄 뒤의 통로로 나와 줄 끝을 돌아서 갑니다. 책상을 뚫고 지나가지 않습니다.
 
 바꾼 것은 모두 그 자리에서 office.json 에 저장됩니다.
@@ -481,6 +486,7 @@ cp office.example.json office.json     # 또는 ~/.config/meowffice/office.json
 | `concierge` | `{"agent": "<세션>", "name": "…"}` 로비 안내 직원을 상주 에이전트에 연결합니다. |
 | `bots` | `[{"id", "name", "category", "room", "status_file"}]`. 상태 파일에 `{"state": "running|idle|failed|rest", "title": "…", "at": <유닉스 시각>}` 을 쓰는 것이면 무엇이든 봇입니다. |
 | `board` | `{"room", "items": [{"label", "value" 또는 "file" + "key", "sub", "color"}]}` — 벽에 숫자 최대 세 개. `"link"`(`web/` 아래 경로나 http(s) 주소)와 `"title"` 을 적으면 게시판을 눌렀을 때 그 페이지가 사무실 위에 열립니다. |
+| `gadgets` | `[{"id", "kind": "viewer3d", "name", "room", "model": "~/scene.glb"}]` — 방에 두는 3D 뷰어. 선택: `"sky"`(360° 그림, `.jpg` / `.png` / `.webp`: 배경과 빛이 됩니다), `"baked": true`(모델 색을 그대로 냅니다), 첫 시점 `"orbit": [방위°, 고도°, 거리]`·`"target": [x, y, z]`, `"scene"`(가젯 자체 모델의 이름), 같은 뷰어에 모델을 더 넣는 `"scenes": [{"name", "model", "baked", "orbit", "target"}]`(모두 합쳐 12개). 적어 둔 파일만 내보냅니다. 압축하지 않은 `.glb` 만 엽니다(Draco·meshopt·KTX2 는 안 됩니다). |
 | `species` | 기본 사무실 동물: `cat`, `dog`, `zoo`, `dino`, `ocean`, `toy`. |
 | `ui_theme` | 화면에서 바꾼 값이 기록되는 자리입니다. 모든 기기가 함께 쓰는 동물, 도시, 날씨 위치, 밝게/어둡게가 들어갑니다. |
 | `manager` | 오피스 관리자의 빈 tmux 세션. `false` 로 적으면 만들지 않고, 문자열을 적으면 `office-manager` 대신 그 세션 이름을 씁니다. |
@@ -631,6 +637,7 @@ MEOWFFICE_TOKEN=길고-어려운-비밀 python3 server.py --host 0.0.0.0
 - 만든 과정과 뒷이야기는 블로그에 적었습니다: [클로드코드 여러 개를 고양이 사무실로 — 냥피스 공개](https://blog.naver.com/minicat6/224501650256)
 - 글꼴: 이민서 님의 [Galmuri](https://github.com/quiple/galmuri) — SIL Open Font License 1.1 (`web/fonts/OFL.md`)
 - 터미널: [xterm.js](https://github.com/xtermjs/xterm.js) — MIT
+- 3D 뷰어: [three.js](https://threejs.org) — MIT (`web/vendor/LICENSE-three.txt`)
 - 도트 그림은 모두 코드로 그리며(`web/sprites.js`, `web/city.js`), 그림 파일은 쓰지 않습니다.
 - 날씨: [Open-Meteo](https://open-meteo.com) (API 키 없이 쓰며, 뭉뚱그린 위치나 고른 도시만 보냅니다)
 - 2025–26년에 나온 도트 에이전트 사무실들, 특히 [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents) 에서 영감을 받았습니다.

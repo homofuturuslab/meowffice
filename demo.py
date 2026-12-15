@@ -16,7 +16,7 @@ import random
 import threading
 import time
 
-from config import DEFAULT_ROOMS, build_floors, concierge_of, normalize_rooms, ui_theme_of, with_lobby
+from config import gadget_public, gadgets_of, DEFAULT_ROOMS, build_floors, concierge_of, normalize_rooms, ui_theme_of, with_lobby
 import office_edit
 from menus import sig
 import transcripts
@@ -196,6 +196,13 @@ class Demo:
                        "agents": {a["id"]: {"room": a.get("homeRoom") or a["room"], "role": a["role"], **a.get("look", {})}
                                   for a in AGENTS},
                        "bots": [{k: v for k, v in b.items() if k not in ("state", "lastTitle", "lastT")} for b in BOTS]}
+        # Gadgets need real files, so the demo has none unless $MEOWFFICE_DEMO_GADGETS names a JSON list of them.
+        try:
+            import json
+            with open(os.environ["MEOWFFICE_DEMO_GADGETS"], encoding="utf-8") as f:
+                self.office["gadgets"] = json.load(f)
+        except (KeyError, OSError, ValueError):
+            pass
         self.n = 100
         self.events = [
             {"t": _ago(5400), "agent": "planner", "name": "planner", "kind": "done", "detail": "Here is the plan for next week."},
@@ -258,7 +265,7 @@ class Demo:
                 fails["sorter"] = [{"key": "fail:sorter|1", "t": _ago(1800), "state": "failed", "title": "IMAP login timed out", "note": ""}]
             board = BOARD if BOARD["room"] in ids else None
             rooms, floors = with_lobby(rooms, floors)
-            return {"t": time.time(), "rooms": rooms, "floors": floors, "concierge": concierge_of(self.office), "agents": agents, "bots": bots, "board": board,
+            return {"t": time.time(), "rooms": rooms, "floors": floors, "concierge": concierge_of(self.office), "agents": agents, "bots": bots, "gadgets": [gadget_public(g) for g in gadgets_of(self.office)], "board": board,
                     "decisions": {"bySession": by}, "fails": fails, "tmux": True, "configError": "", "demo": True,
                     "hidden": hidden, "species": "cat", "uiTheme": ui_theme_of(self.office)}
 
