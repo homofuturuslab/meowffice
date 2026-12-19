@@ -287,6 +287,29 @@ def pane_state(name: str) -> dict:
     return {"alt": p[0] == "1", "mouse": p[1] == "1"}
 
 
+def visible_raw(name: str) -> list[str]:
+    """The screen as it is now (no history), with colours, lines as shown: for the chat's screen card."""
+    r = run("capture-pane", "-p", "-e", "-t", target(name))
+    out = r.stdout.rstrip("\n").splitlines() if r.returncode == 0 else []
+    while out and not _SGR.sub("", out[-1]).strip():
+        out.pop()
+    return [l.rstrip()[:600] for l in out[:150]]   # from the top row: line i is screen row i + 1 (see click)
+
+
+def click(name: str, x: int, y: int) -> bool:
+    """A left click at column x, row y (1-based) of the session's screen, as the terminal would report it (SGR
+    mouse: ESC [ < 0 ; x ; y M, then m for the release). Only when the program asked for mouse events; programs
+    like Claude Code then move their cursor to the clicked row or open the clicked tab."""
+    if not (1 <= x <= 1000 and 1 <= y <= 1000) or not pane_state(name)["mouse"]:
+        return False
+    ok = True
+    for end in ("M", "m"):
+        seq = f"\x1b[<0;{x};{y}{end}".encode()
+        ok = run("send-keys", "-t", target(name), "-H", *[f"{b:02x}" for b in seq]).returncode == 0 and ok
+        time.sleep(0.05)
+    return ok
+
+
 def pane_pid(name: str) -> str:
     r = run("list-panes", "-t", target(name), "-F", "#{pane_pid}")
     lines = r.stdout.strip().splitlines()

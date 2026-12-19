@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 
 ANSI = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;:?]*[A-Za-z]")
 
@@ -29,7 +30,9 @@ BUSY = re.compile(r"(esc to interrupt|esc to cancel|Thinking…|✻ \w+…|· \d
 AGY_BAR = re.compile(r"esc to cancel\s{2,}.*(Gemini|Claude|GPT|accept-edits|plan|auto)", re.I)
 # Answer words: the first line of an unnumbered agy menu (the question shares its indentation).
 ANS = re.compile(r"^\s*[❯>›▸]?\s*(Yes|No|Allow|Deny|Always|Approve|Reject|Cancel|Skip|Accept|Decline|Run|예|아니|はい|いいえ)", re.I)
-SEP = re.compile(r"^\s*─{8,}")
+# A rule: a row of ─, possibly with a short label near its start ("── History 100/100 ─────", shown over the
+# input box while an earlier message is recalled with ↑).
+SEP = re.compile(r"^\s*(?:─{8,}|─{1,7}\s?[^─\n]{1,40}?\s?─{8,})")
 
 # A reply line that ends like a question addressed to the user (en / ko / ja).
 QEND = re.compile(r"(\?|？|까요[.?]?|할까요|될까요|좋을까요|주세요[.!]?|알려\s?주세요|골라\s?주세요|정해\s?주세요|어떠세요|어떻게 할까요"
@@ -42,12 +45,12 @@ QSENT = re.compile(r"(\?|？|까요|어떠세요|어떠신가요|어떨지요|(?
 # Polite offers ("let me know if you need anything") are not questions.
 POLITE = re.compile(r"(생기면|있으면|있으시면|궁금하시면|필요하면|필요하시면|원하시면|하시려면|언제든|끝나면|되면)\s*(말씀|알려|불러)"
                     r"|\bif you (?:need|want|have)\b|\banytime\b|必要があれば|いつでも", re.I)
-NOISE = re.compile(r"^(✻|⎿|※|\? for shortcuts|⏵|new task\?|✔ Update|Ran \d+ shell|Read \d+|Referenced file|  ⎿)")
+NOISE = re.compile(r"^(✻|⎿|※|\? for shortcuts|⏵|new task\?|✔ Update|Ran \d+ shell|Read \d+|Referenced file|  ⎿|\d+% (until auto-compact|context)|Context (left|low)\b)")
 STATUS_MSG = re.compile(r"^⏺\s*(Compacted while idle|Task \"|Background|Update installed)")
 
 
 def sig(*parts) -> str:
-    return hashlib.sha1("\n".join(str(p) for p in parts).encode()).hexdigest()[:12]
+    return hashlib.sha1("\n".join(str(p) for p in parts).encode(), usedforsecurity=False).hexdigest()[:12]
 
 
 def plain(raw: list[str]) -> list[str]:
@@ -298,24 +301,31 @@ def prompt(lines: list[str]) -> dict | None:
 def input_box(raw: list[str]) -> str:
     """Text already typed in the Claude Code / agy input box (dim suggestions excluded), or "".
     If something is left there, a pasted message would be appended to it, so the page waits."""
-    raw = raw[-40:]
+    raw = raw[-70:]
     tail = plain(raw)
     sep = [i for i, l in enumerate(tail) if SEP.match(l)]
-    if len(sep) < 2 or sep[-1] - sep[-2] > 8:
+    if len(sep) < 2:
         return ""
-    out = []
+    # A long message (typed, or recalled with ↑) wraps over many rows: the box may be tall when it starts with "❯".
+    tall = tail[sep[-2] + 1].lstrip().startswith("❯")
+    if sep[-1] - sep[-2] > (60 if tall else 8):
+        return ""
+    width = max(_disp(tail[sep[-1]].rstrip()), 20)
+    out, glue = "", ""
     for k in range(sep[-2] + 1, sep[-1]):
         rest, _dim = split_dim(raw[k])
-        t = re.sub(r"^\s*[❯>]\s?", "", rest).strip("  ")
-        if t:
-            out.append(t)
-    return " ".join(out)[:200]
+        row = rest.rstrip(" \xa0")
+        t = re.sub(r"^\s*[❯>][ \xa0]?", "", row) if k == sep[-2] + 1 else re.sub(r"^ {1,2}", "", row)
+        if t.strip() or out:
+            out += glue + t
+        glue = "" if _disp(row) >= width - 3 else "\n"      # a row filled to the edge was wrapped, not ended
+    return out.strip(" \xa0\n")[:4000]
 
 
 def blocked(lines: list[str]) -> bool:
     """True when the Claude Code input box (a '❯' line right under a rule) is not on screen.
     Screens like /usage or /model take its place and swallow whatever is sent meanwhile."""
-    tail = lines[-40:]
+    tail = lines[-70:]   # a long message in the box can fill the screen
     if not any(l.strip() for l in tail):
         return False
     for i, l in enumerate(tail):
@@ -389,3 +399,220 @@ def parse_chat(lines: list[str], agy: bool, raw: list[str] | None = None) -> dic
         if m:
             opts.append({"n": int(m.group(1)), "label": m.group(2)[:120]})
     return {"question": "\n".join(msg[-12:]), "options": opts, "suggest": suggest[:200]}
+
+
+# ── The reply being written, read from the screen ──
+# EN: A transcript gets a reply only when it is finished; the screen shows it while it is written. live_reply() returns
+#     what a busy session shows of its turn: the words being written (Claude Code's last "⏺" block, agy's text
+#     after its last "●" / "○" line), or the tool call now running with what it printed, and the spinner line. Lines the program wrapped at the pane width are
+#     joined again. A guess by shape, so the chat shows it only until the transcript has the real message.
+# KO: 대화 기록에는 답이 끝나야 적히지만 화면에는 쓰는 동안 보인다. live_reply() 는 일하는 중인 세션의 화면에서 지금 쓰고 있는
+#     답의 글을 돌려준다(없으면 ""): Claude Code 는 마지막 "⏺" 덩어리(도구 호출이면 제외), agy 는 마지막 "●"·"○" 줄 뒤의 글.
+#     프로그램이 창 너비에 맞춰 접은 줄은 다시 잇는다. 모양으로 하는 추측이라 기록에 진짜 메시지가 올 때까지만 보여 준다.
+# JA: 記録には返事が終わってから書かれるが、画面には書いている間も見える。live_reply() は作業中のセッションの画面から、いま
+#     書いている返事の文を返す（なければ ""）：Claude Code は最後の「⏺」ブロック（ツール呼び出しは除く）、agy は最後の
+#     「●」「○」行の後の文。プログラムが幅で折り返した行はつなぎ直す。形からの推測なので、記録に本物が届くまでだけ表示する。
+SPIN = re.compile(r"^\s*[✻✢✳✶✽✺·*⠁-⣿]\s*\S[^\n]*(…|\.\.\.)")
+LIST_START = re.compile(r"^\s*([-*•+]\s|\d{1,3}[.)]\s|[|#>]|```|~~~|[─—=-]{3,}\s*$)")
+
+
+def _disp(s: str) -> int:
+    return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in s)
+
+
+def _unwrap(block: list[str]) -> str:
+    """Join lines that were wrapped at the pane width: the next line's first word would not have fitted."""
+    wide = max((_disp(l.rstrip()) for l in block), default=0)
+    out: list[str] = []
+    for l in block:
+        l = l.rstrip()
+        prev = out[-1] if out else ""
+        first = l.split(" ", 1)[0] if l.strip() else ""
+        if (prev.strip() and l.strip() and not LIST_START.match(l) and not prev.lstrip().startswith(("```", "|", "───"))
+                and l[:1] != " " and wide >= 40 and _disp(prev.split("\n")[-1]) + 1 + _disp(first) > wide):
+            out[-1] = prev + " " + l
+        else:
+            out.append(l)
+    return "\n".join(out).strip("\n")
+
+
+TASK_MARK = re.compile(r"^\s*(?:⎿\s*)?([☐☒☑✔✓◻◼◯□■])\s+(.+)")
+RUN_HINT = re.compile(r"^\(?(ctrl\+\S+ .*to (run in background|expand)|esc to )", re.I)
+
+
+def _run_parts(block: list[str]) -> dict:
+    """A tool call on screen → {title, cmd, out}: its header, the command after "⎿ $" and what it has printed so far."""
+    title = block[0].strip()
+    cmd, out, in_cmd = [], [], False
+    for l in block[1:]:
+        s = re.sub(r"^\s*⎿\s*", "", l.rstrip()) if l.lstrip().startswith("⎿") else l.strip()
+        if not s or RUN_HINT.match(s):
+            continue
+        if l.lstrip().startswith("⎿"):
+            in_cmd = s.startswith("$ ")
+            s = s[2:] if in_cmd else s
+        m = re.match(r"^(.*?)…?\s*\((\d+(?:\.\d+)?s(?: · [^)]*)?)\)$", s)      # "… (5s)": the timer at the end
+        if m and in_cmd:
+            s, in_cmd = m.group(1).rstrip() + (" …" if "…" in l else ""), False
+            cmd.append(s)
+            continue
+        (cmd if in_cmd else out).append(s)
+        if in_cmd and s.endswith("…"):
+            in_cmd = False
+    return {"title": title[:200], "cmd": "\n".join(cmd)[:1200], "out": "\n".join(out[-8:])[:1200]}
+
+
+def live_reply(lines: list[str], agy: bool) -> dict | None:
+    """{text, run, status, tasks} for a busy session, or None. text = the words being written; run = the tool call
+    now on screen ({title, cmd, out}); status = the spinner line ("Thinking… (12s · …)"); tasks = the to-do list
+    shown under it ([{t, d}], d: 0 open, 1 done, 2 in progress) and any other note lines there."""
+    tail = lines[-150:]
+    if not any(BUSY.search(l) for l in tail[-10:]):
+        return None
+    sep = [i for i, l in enumerate(tail) if SEP.match(l)]
+    # The input box: the last pair of rules with the "❯" / ">" line between them (agy may list its background
+    # commands in another box under it). None: a menu or a full-screen view is up.
+    box = next((k for k in range(len(sep) - 1, 0, -1) if sep[k] - sep[k - 1] <= 12
+                and any(re.match(r"^\s*[❯>]", l) for l in tail[sep[k - 1] + 1:sep[k]])), 0)
+    if not box:
+        return None
+    head = tail[:sep[box - 1]]
+    # The spinner line and what hangs under it (a to-do list, a tip, right-aligned notices).
+    status, tasks = "", []
+    sp = next((i for i in range(len(head) - 1, max(len(head) - 20, -1), -1) if SPIN.match(head[i])), -1)
+    if sp >= 0:
+        status = head[sp].strip()[:160]
+        for l in head[sp + 1:]:
+            if not l.strip() or len(l) - len(l.lstrip()) > 30 or l.lstrip().startswith("└"):
+                continue
+            m = TASK_MARK.match(l)
+            if m:
+                tasks.append({"t": m.group(2).strip()[:160], "d": 1 if m.group(1) in "☒☑✔✓" else 2 if m.group(1) in "◼■" else 0})
+            else:
+                s = re.sub(r"^\s*⎿\s*", "", l).strip()
+                if s and not s.lower().startswith("tip:"):
+                    tasks.append({"t": s[:160], "d": -1})
+        head = head[:sp]
+    while head and (not head[-1].strip() or len(head[-1]) - len(head[-1].lstrip()) > 30 or head[-1].lstrip().startswith("└")):
+        head.pop()
+    text, run = [], None
+    if agy:
+        lu = max((i for i, l in enumerate(head) if re.match(r"^>\s+\S", l)), default=-1)
+        st = max((i for i, l in enumerate(head) if i > lu and l.lstrip().startswith(("●", "○", "⎿"))), default=-1)
+        if st < 0:                                       # nothing but the echoed message yet: skip its own wrapped lines
+            st = next((i for i in range(lu + 1, len(head)) if not head[i].strip()), len(head))
+        text = head[st + 1:]
+        if any(SEP.match(l) for l in text):
+            text = []
+        if not any(l.strip() for l in text) and 0 <= st < len(head) and head[st].lstrip().startswith(("●", "○")):
+            run = {"title": re.sub(r"\s*\(ctrl\+\S+ to expand\)\s*$", "", head[st].strip().lstrip("●○ "))[:200], "cmd": "", "out": ""}
+    else:
+        # A block starts at "⏺". While a tool runs its bullet blinks, so half the time the header is just indented
+        # ("  Running tests" over "  ⎿ …" after a blank line).
+        def starts(i: int) -> bool:
+            l = head[i]
+            if l.startswith("⏺"):
+                return True
+            if not (l.startswith("  ") and l[2:3].strip() != "" and (i == 0 or not head[i - 1].strip())):
+                return False
+            # "  Reading 3 files…" over "  ⎿ …", or a collapsed group ("  Calling X 4 times… (ctrl+o to expand)")
+            # left as the last thing on screen.
+            return (i + 1 < len(head) and head[i + 1].lstrip().startswith("⎿")) or (
+                bool(re.search(r"\(ctrl\+o to expand\)\s*$|^\s+(Calling|Reading|Searching|Running|Writing|Editing|Listing|Fetching)\b.*…\s*$", l)) and not any(x.strip() for x in head[i + 1:]))
+        st = max((i for i in range(len(head)) if starts(i)), default=-1)
+        lu = max((i for i, l in enumerate(head) if re.match(r"^❯\s+\S", l)), default=-1)
+        if st >= 0 and st > lu and not STATUS_MSG.match(head[st]):
+            block = [re.sub(r"^(⏺\s?|  )", "", head[st])] + head[st + 1:]
+            if any(l.lstrip().startswith("⎿") for l in block) or re.match(r"^[A-Za-z_][\w.-]*\(", block[0]):
+                run = _run_parts([l for l in block if l.strip()][:40])
+            else:
+                text = block
+    text = [l[2:] if l.startswith("  ") else l.lstrip() for l in text]
+    while text and not text[0].strip():
+        text.pop(0)
+    out = {"text": _unwrap(text)[-6000:], "run": run, "status": status, "tasks": tasks[:20]}
+    return out if any(out.values()) else None
+
+
+# ── A plain shell as a chat, and any other screen as a card ──
+# EN: shell_items() cuts a shell's screen at its prompts: each command is your bubble, what it printed is the reply.
+#     The prompt is recognised from the last line (the one waiting for input): everything up to its first "% ", "$ ",
+#     "# ", "❯ " or "➜ ". A guess by shape: a program that prints such a line fools it. has_input_box() says whether
+#     an agent's normal screen (its input box between two rules) is up; when it is not (/usage, /help, a settings
+#     screen), the chat shows the screen itself as a card.
+# KO: shell_items() 는 셸 화면을 프롬프트에서 잘라 명령은 내 말풍선, 출력은 답으로 만든다. 프롬프트는 마지막 줄(입력을 기다리는 줄)의
+#     첫 "% "·"$ "·"# "·"❯ "·"➜ " 까지로 알아낸다. 모양으로 하는 추측이라 그런 줄을 찍는 프로그램에는 속는다. has_input_box() 는
+#     에이전트의 평소 화면(두 줄 사이 입력 상자)이 떠 있는지 알려 준다. 아니면(/usage, /help, 설정 화면) 화면 자체를 카드로 보인다.
+# JA: shell_items() はシェルの画面をプロンプトで区切り、コマンドは自分の吹き出し、出力は返事にする。プロンプトは最後の行（入力待ちの
+#     行）の最初の「% 」「$ 」「# 」「❯ 」「➜ 」までとみなす。形からの推測なので、そういう行を出すプログラムにはだまされる。
+#     has_input_box() はエージェントの通常画面（2 本の線の間の入力欄）が出ているかを返す。出ていなければ画面そのものをカードで出す。
+PROMPT_END = re.compile(r"[%$#❯➜](?:\s|$)")
+
+
+def has_input_box(lines: list[str]) -> bool:
+    tail = lines[-60:]
+    sep = [i for i, l in enumerate(tail) if SEP.match(l)]
+    if any(sep[k] - sep[k - 1] <= 12 and any(re.match(r"^\s*[❯>]", l) for l in tail[sep[k - 1] + 1:sep[k]])
+           for k in range(len(sep) - 1, 0, -1)):
+        return True
+    # A tall box: a long message wrapped over many rows (Claude Code: "❯" right under the upper rule).
+    return len(sep) >= 2 and sep[-1] - sep[-2] <= 60 and tail[sep[-2] + 1].lstrip().startswith("❯")
+
+
+# Windows shells end their prompt in ">" at the start of the line: PowerShell "PS C:\dir> ", cmd "C:\dir>".
+# A ">" anywhere else (a redirect in what a command printed) is not taken as a prompt.
+WIN_PROMPT = re.compile(r"^(?:PS [^\n>]{1,200}>(?=\s|$)|[A-Za-z]:\\[^\n>]{0,200}>)")   # cmd puts no space after ">"
+
+
+def _prompt_head(line: str) -> str | None:
+    m = WIN_PROMPT.match(line)
+    if m:
+        return m.group(0)
+    m = PROMPT_END.search(line[:200])
+    return line[:m.start() + 1] if m else None
+
+
+def shell_items(lines: list[str], raw: list[str]) -> list[dict]:
+    """[{id, role u|a, kind cmd|out, text, run?}] from a shell's screen (plain lines and the same lines with colours)."""
+    n = len(lines)
+    while n and not lines[n - 1].strip():
+        n -= 1
+    if not n:
+        return []
+    head = _prompt_head(lines[n - 1])
+    if head is None:                                     # a command is running: take the prompt from the last one above
+        head = next((h for h in (_prompt_head(l) for l in reversed(lines[:n - 1])) if h), None)
+    if head is None:
+        return [{"id": "sh0", "role": "a", "kind": "out", "text": "\n".join(raw[max(0, n - 60):n]), "run": True}]
+    end, start6 = head[-1], head[:6]
+
+    def cmd_of(l: str) -> tuple[str, str] | None:
+        h = _prompt_head(l)
+        if h is None or h[-1] != end or (h != head and h[:6] != start6):
+            return None
+        return h.strip(), l[len(h):].strip()
+    items, out, k = [], [], 0
+    def flush(run: bool = False) -> None:
+        nonlocal out, k
+        while out and not _SGR_ANY.sub("", out[-1]).strip():
+            out.pop()
+        while out and not _SGR_ANY.sub("", out[0]).strip():
+            out.pop(0)
+        if out and items:                                # what came before the first prompt on screen is dropped
+            k += 1
+            items.append({"id": f"sh{k}", "role": "a", "kind": "out", "text": "\n".join(l.rstrip()[:400] for l in out[-200:]), **({"run": True} if run else {})})
+        out = []
+    for i in range(n):
+        c = cmd_of(lines[i])
+        if c is None:
+            out.append(raw[i] if i < len(raw) else lines[i])
+            continue
+        flush()
+        if c[1]:                                         # "ps": the prompt it was typed at (where you were), shown over the command
+            k += 1
+            items.append({"id": f"sh{k}", "role": "u", "kind": "cmd", "text": c[1][:2000], "ps": c[0][:200]})
+    flush(run=True)
+    return items[-120:]
+
+
+_SGR_ANY = re.compile(r"\x1b\[[0-9;:?]*[A-Za-z]")

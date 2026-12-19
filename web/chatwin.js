@@ -49,10 +49,14 @@ function cwBox() {
   if (!box) { box = document.createElement('div'); box.id = 'chatwins'; document.body.append(box); }
   return box;
 }
+// The bottom limit of every window: the top edge of the staff bar, which is never covered (style.css keeps it above the
+// windows too). Its real height also goes to --bar-now, for the full view.
+const cwFloor = () => innerHeight - ($('#bar')?.offsetHeight || 0);
+if (!CHAT_ONLY && $('#bar')) new ResizeObserver(() => document.documentElement.style.setProperty('--bar-now', $('#bar').offsetHeight + 'px')).observe($('#bar'), { box: 'border-box' });
 function cwSize() {
   let r = null;
   try { r = JSON.parse(ls('mw.chatwin') || 'null') || JSON.parse(ls('chat.win') || 'null'); } catch { r = null; }
-  const W = innerWidth, H = innerHeight;
+  const W = innerWidth, H = cwFloor();
   const w = Math.min(Math.max(428, r?.w || Math.min(760, W * 0.6)), W - 8);
   const h = Math.min(Math.max(340 + CW_EAR, r?.h || Math.min(H * 0.82, 720)), H - 8);
   return { w, h, x: r?.x, y: r?.y };
@@ -67,16 +71,26 @@ function cwFront(w, focusChild) {
   chatWins.forEach((x) => x.el.classList.toggle('front', x === w));
   if (focusChild) { try { w.frame.focus(); } catch { /* ignore */ } cwTell(w, { chatWin: 'focus' }); }
 }
+// A traveller (annex.js, a.ax = {id, label, tmux}): an agent of another office. Its window is the same kind of window,
+// loaded from /annex/<id>/ (so every request goes through this server's relay) and keyed apart from this office's ids;
+// a tag between the ears says which office it is in.
 function openChatWin(a, mode, gadget) {
-  const have = chatWins.get(a.id);
+  let ax = null;
+  if (a?.ax) {
+    const L = typeof a.ax.label === 'object' ? tx(a.ax.label) : a.ax.label;
+    ax = { id: a.ax.id, label: L || a.ax.id, color: typeof annexColor === 'function' ? annexColor(a.ax.id) : '#63c7ff' };
+    a = { ...a, id: a.ax.tmux };
+  }
+  const key = ax ? `annex:${ax.id}:${a.id}` : a.id;
+  const have = chatWins.get(key);
   if (have) { if (have.min) cwRestore(have); else cwFront(have, true); if (mode) cwTell(have, { chatWin: 'mode', mode }); if (gadget) cwTell(have, { chatWin: 'gadget', id: gadget }); return; }
   closeSheet();
   if (chatWins.size >= CW_MAX) {   // too many: the oldest goes
     const old = [...chatWins.values()].sort((x, y) => x.at - y.at)[0];
     closeChatWin(old.id);
   }
-  markSeen(a.id); if (data) render(data);   // its report (!) counts as seen
-  const W = innerWidth, H = innerHeight;
+  if (!ax) { markSeen(a.id); if (data) render(data); }   // its report (!) counts as seen
+  const W = innerWidth, H = cwFloor();
   let { w, h, x: sx, y: sy } = cwSize();
   if (gadget) { w = Math.min(W - 8, Math.max(w, 620)); h = Math.min(H - 8, Math.max(h, 780)); }   // room for the gadget's screen above the conversation
   let x, y;
@@ -89,9 +103,10 @@ function openChatWin(a, mode, gadget) {
   el.className = 'chatwin';
   Object.assign(el.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
   const q = new URLSearchParams({ chatonly: a.id, lang, ...(mode ? { mode } : {}), ...(gadget ? { gadget } : {}) });
-  el.innerHTML = `<iframe title="${esc(a.name)}" src="${location.pathname}?${q}"></iframe>${['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((d) => `<span class="cw-grip cw-${d}" data-dir="${d}" aria-hidden="true"></span>`).join('')}`;
-  const win = { id: a.id, el, frame: el.querySelector('iframe'), at: Date.now() };
-  chatWins.set(a.id, win); cwLast = a.id;
+  if (ax) { el.classList.add('cw-ax'); el.style.setProperty('--ax', ax.color); }
+  el.innerHTML = `${ax ? `<span class="cw-annex">${esc(ax.label)}</span>` : ''}<iframe title="${esc(a.name)}" src="${ax ? 'annex/' + encodeURIComponent(ax.id) + '/' : location.pathname}?${q}"></iframe>${['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((d) => `<span class="cw-grip cw-${d}" data-dir="${d}" aria-hidden="true"></span>`).join('')}`;
+  const win = { id: key, el, frame: el.querySelector('iframe'), at: Date.now(), ax };
+  chatWins.set(key, win); cwLast = key;
   setTimeout(cwBar, 0);
   cwBox().append(el);
   cwFront(win, false);
@@ -134,7 +149,7 @@ function cwDragTo(sx, sy) {
   const d = cwDrag; if (!d) return;
   const el = d.w.el;
   el.style.left = Math.min(Math.max(-el.offsetWidth + 80, d.x + sx - d.sx), innerWidth - 80) + 'px';
-  el.style.top = Math.min(Math.max(-CW_EAR + 4, d.y + sy - d.sy), innerHeight - 60) + 'px';
+  el.style.top = Math.min(Math.max(-CW_EAR + 4, d.y + sy - d.sy), cwFloor() - 60) + 'px';   // lower than that it slides behind the staff bar, header still in reach
 }
 function cwDragEnd() {
   if (!cwDrag) return;
@@ -154,7 +169,7 @@ function cwResize(w, e, dir = 'se') {
   const move = (ev) => {
     const dx = ev.screenX - sx, dy = ev.screenY - sy;
     if (dir.includes('e')) el.style.width = Math.max(MW, Math.min(ow + dx, innerWidth - ox - 2)) + 'px';
-    if (dir.includes('s')) el.style.height = Math.max(MH, Math.min(oh + dy, innerHeight - oy - 2)) + 'px';
+    if (dir.includes('s')) el.style.height = Math.max(MH, Math.min(oh + dy, cwFloor() - oy - 2)) + 'px';
     if (dir.includes('w')) { const nx = Math.max(2, Math.min(ox + dx, ox + ow - MW)); el.style.left = nx + 'px'; el.style.width = (ox + ow - nx) + 'px'; }
     if (dir.includes('n')) { const ny = Math.max(2, Math.min(oy + dy, oy + oh - MH)); el.style.top = ny + 'px'; el.style.height = (oy + oh - ny) + 'px'; }
   };
@@ -167,10 +182,10 @@ addEventListener('message', (e) => {
   const w = cwOf(e.source); if (!w) return;
   const m = e.data;
   if (m.chatWin === 'close') closeChatWin(w.id);
-  else if (m.chatWin === 'min') cwMinimise(w);
+  else if (m.chatWin === 'min') { if (w.ax) closeChatWin(w.id); else cwMinimise(w); }   // a traveller has no chip in the staff bar to fly to
   else if (m.chatWin === 'max') cwMax(w);
   else if (m.chatWin === 'focus') cwFront(w, false);
-  else if (m.chatWin === 'info') openAgent(w.id);
+  else if (m.chatWin === 'info') { if (!w.ax) openAgent(w.id); }
   else if (m.chatWin === 'drag') {
     if (m.phase === 'start') {
       cwFront(w, false);
@@ -322,17 +337,17 @@ function cwRestore(w) {
 }
 
 // ── Arrange windows (desktop): tile / cascade / close all ──
-// EN: A small floating bar appears at the bottom-right when 2+ chat windows are open, like the old Windows
+// EN: A small bar appears at the right end of the staff bar when 2+ chat windows are open, like the old Windows
 //     "Tile" and "Cascade" commands. Tile = a grid that fills the space under the header; cascade = stacked with an offset.
-// KO: 대화창이 2개 이상이면 오른쪽 아래에 작은 막대가 뜬다. 옛 윈도우의 바둑판식·계단식 정렬처럼, 바둑판식은 머리띠 아래를
+// KO: 대화창이 2개 이상이면 직원 줄 오른쪽 끝에 작은 막대가 뜬다. 옛 윈도우의 바둑판식·계단식 정렬처럼, 바둑판식은 머리띠 아래를
 //     격자로 채우고, 계단식은 조금씩 비켜 겹친다. 모두 닫기도 있다.
-// JA: チャット窓が 2 つ以上あると右下に小さなバーが出る。昔の Windows の「並べて表示」「重ねて表示」のように、並べては
+// JA: チャット窓が 2 つ以上あるとスタッフ列の右端に小さなバーが出る。昔の Windows の「並べて表示」「重ねて表示」のように、並べては
 //     ヘッダーの下を格子で埋め、重ねては少しずつずらして重ねる。すべて閉じるもある。
 function cwArrange(kind) {
   const list = cwVisible().sort((a, b) => a.at - b.at);   // minimised windows stay in the bar
   if (!list.length) return;
   list.forEach((w) => cwMax(w, false));
-  const top = ($('.top')?.getBoundingClientRect().bottom || 0) + 4, bottom = innerHeight - 8, left = 8, right = innerWidth - 8;
+  const top = ($('.top')?.getBoundingClientRect().bottom || 0) + 4, bottom = cwFloor() - 4, left = 8, right = innerWidth - 8;
   const MW = 428, MH = 340 + CW_EAR;
   if (kind === 'tile') {
     const n = list.length, cols = Math.ceil(Math.sqrt(n * (right - left) / (bottom - top))), rows = Math.ceil(n / cols);
@@ -364,4 +379,6 @@ function cwBar() {
   }
   bar.innerHTML = `<button type="button" data-a="tile" title="${esc(t('cw_tile'))}">▦ ${esc(t('cw_tile'))}</button><button type="button" data-a="cascade" title="${esc(t('cw_cascade'))}">❐ ${esc(t('cw_cascade'))}</button><button type="button" data-a="close" title="${esc(t('cw_closeAll'))}">✕</button>`;
   bar.hidden = !show;
+  // It sits at the right end of the staff bar, which ends where it begins (style.css).
+  document.documentElement.style.setProperty('--cwbar-w', (show ? bar.offsetWidth : 0) + 'px');
 }

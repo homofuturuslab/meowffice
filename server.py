@@ -75,7 +75,7 @@ class QuietHTTPServer(ThreadingHTTPServer):
         self.server_port = port
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
 sys.path.insert(0, HERE)
@@ -395,6 +395,76 @@ def save_upload(d: dict, demo: bool) -> tuple[int, dict]:
     return 200, {"path": path}
 
 
+# ── Videos from the chat (POST /api/upload-video) ──
+# EN: A video picked in the chat goes up as the raw request body (Content-Type video/mp4, video/quicktime or
+#     video/webm), is written to the uploads folder in pieces as it arrives (never held in memory), and its path is
+#     returned; the page then pastes that path into the message like an image's. 200 MB at most, checked from
+#     Content-Length before anything is read and again while writing. The first bytes must look like that kind of
+#     file. Same guards as every POST (Host, Origin, token); the video content types are not "simple" ones, so a
+#     cross-site page cannot send this without a CORS preflight, which is never answered.
+# KO: 대화창에서 고른 동영상은 요청 본문 그대로 올라와(Content-Type video/mp4·video/quicktime·video/webm), 오는 대로 조각조각
+#     uploads 폴더에 쓰고(메모리에 쌓지 않는다) 경로를 돌려준다. 화면은 그 경로를 그림처럼 메시지에 붙인다. 최대 200MB:
+#     읽기 전에 Content-Length 로, 쓰는 동안 다시 확인한다. 첫 바이트가 그 종류의 파일처럼 보여야 한다. 지킴이는 다른 POST 와
+#     같다(Host, Origin, 토큰).
+# JA: 会話で選んだ動画はリクエスト本文のまま届き（Content-Type video/mp4・video/quicktime・video/webm）、届いた順に少しずつ
+#     uploads フォルダへ書き（メモリにためない）、パスを返す。画面はそのパスを画像と同じくメッセージに貼る。最大 200MB：
+#     読む前に Content-Length で、書きながらもう一度確かめる。先頭のバイトがその種類のファイルらしくなければ断る。
+VIDEO_MAX = 200 * 1024 * 1024
+VIDEO_EXT = {"video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm"}
+_MP4_ATOMS = (b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip")
+
+
+def save_video(rfile, ctype: str, length: int, demo: bool) -> tuple[int, dict]:
+    ext = VIDEO_EXT.get(ctype.split(";")[0].strip().lower())
+    if not ext:
+        return 415, {"error": "mp4, mov or webm only", "code": "type"}
+    if length <= 0:
+        return 400, {"error": "empty video", "code": "bad"}
+    if length > VIDEO_MAX:
+        return 413, {"error": "200 MB at most", "code": "big"}
+    base = upload_dir(demo)
+    now = time.time()
+    with _up_lock:
+        for f in os.listdir(base):            # tidy: drop files older than 7 days (same rule as images)
+            fp = os.path.join(base, f)
+            try:
+                if f.startswith("meow-") and os.path.isfile(fp) and now - os.path.getmtime(fp) > UPLOAD_KEEP:
+                    os.remove(fp)
+            except OSError:
+                pass
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+        n = 1
+        while os.path.exists(os.path.join(base, f"meow-{stamp}-{n}{ext}")):
+            n += 1
+        path = os.path.join(base, f"meow-{stamp}-{n}{ext}")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    got, ok = 0, True
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            while got < length:
+                chunk = rfile.read(min(1024 * 1024, length - got))
+                if not chunk:
+                    ok = False               # the connection ended early
+                    break
+                if got == 0:
+                    head = chunk[:12]
+                    looks = head[:4] == b"\x1a\x45\xdf\xa3" if ext == ".webm" else head[4:8] in _MP4_ATOMS
+                    if not looks:
+                        ok = None
+                        break
+                fh.write(chunk)
+                got += len(chunk)
+    except OSError:
+        ok = False
+    if ok is not True:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return (415, {"error": "not an mp4, mov or webm video", "code": "type"}) if ok is None else (400, {"error": "upload cut short", "code": "bad"})
+    return 200, {"path": path, "bytes": got}
+
+
 class H(BaseHTTPRequestHandler):
     app: App = None
     server_version = "Meowffice"
@@ -426,6 +496,51 @@ class H(BaseHTTPRequestHandler):
         with open(p, "rb") as f:
             self.send(200, body=f.read(), ctype=TYPES.get(os.path.splitext(p)[1], "application/octet-stream"),
                       headers=(("X-Frame-Options", "SAMEORIGIN"),))
+
+    def annex(self, path: str, q: dict):
+        """GET /annex/<id>/… : our own page files (a traveller's chat window), and the other office's data through annex.py."""
+        import annex
+        m = re.fullmatch(r"/annex/([a-z0-9_-]{1,24})(/.*)?", path)
+        a = None if self.app.demo else next((x for x in annex.clean(self.app.cfg.data.get("annexes")) if m and x["id"] == m.group(1)), None)
+        if not a or self.app.demo:
+            return self.send(404, {"error": "no such annex"})
+        rest = m.group(2) or ""
+        if rest == "":
+            return self.send(303, body=b"", headers=(("Location", f"/annex/{a['id']}/"),))
+        if rest in ("/", "/index.html"):
+            return self.file(WEB, "index.html")
+        if not rest.startswith("/api/"):
+            return self.file(WEB, rest.lstrip("/"))
+        if not self.token_ok(q):
+            return self.send(401, {"error": "token required", "token": True})
+        arg = lambda k: (q.get(k) or [""])[0]  # noqa: E731
+        if rest == "/api/office":
+            code, d = annex.office(a)
+            if code == 200:
+                d = {**d, "ver": web_ver()}
+            return self.send(code, d)
+        if rest == "/api/pic":
+            got = annex.pic(a, arg("room"), arg("i"), arg("v"))
+            if not got:
+                return self.send(404, {"error": "no picture"})
+            return self.send(200, body=got[0], ctype=got[1], headers=(("Content-Security-Policy", "default-src 'none'"), ("Cache-Control", "private, max-age=300")))
+        if rest == "/api/img":
+            got = annex.img(a, q)
+            if not got:
+                return self.send(404, {"error": "no image"})
+            return self.send(200, body=got[0], ctype=got[1], headers=(("Content-Security-Policy", "default-src 'none'"), ("Cache-Control", "private, max-age=300")))
+        code, d = annex.get_json(a, rest, q)          # chat relay, only for an annex with "chat": true
+        return self.send(code, d)
+
+    def annex_post(self, path: str, d: dict):
+        import annex
+        m = re.fullmatch(r"/annex/([a-z0-9_-]{1,24})(/api/[a-z/]{1,32})", path)
+        a = None if self.app.demo else next((x for x in annex.clean(self.app.cfg.data.get("annexes")) if m and x["id"] == m.group(1)), None)
+        if not a or self.app.demo:
+            return self.send(404, {"error": "no such annex"})
+        from config import DATA
+        code, out = annex.post_json(a, m.group(2), d, DATA)
+        return self.send(code, out)
 
     def peer_loopback(self) -> bool:
         try:
@@ -528,10 +643,18 @@ class H(BaseHTTPRequestHandler):
                 return self.send(303, body=b"", headers=(("Location", "/"), (
                     "Set-Cookie", f"mw_token={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000")))
             return self.file(WEB, "index.html")
+        if path.startswith("/annex/"):                # a traveller's chat, relayed to the office it lives in (annex.py)
+            return self.annex(path, q)
         if not path.startswith("/api/"):
             return self.file(WEB, path.lstrip("/"))
         if not self.token_ok(q):
             return self.send(401, {"error": "token required", "token": True})
+        import annex
+        peer = annex.from_peer(self.headers)          # another Meowffice asking (Settings → Travellers → share)
+        if peer:
+            no = annex.peer_refusal({} if app.demo else app.cfg.data, "GET", path)
+            if no:
+                return self.send(*no)
         if path == "/api/agentsetup":
             # Settings sheet "Let your agents decorate": the commands that connect each harness to the built-in MCP server.
             import mcp_server
@@ -557,7 +680,14 @@ class H(BaseHTTPRequestHandler):
                 snap = app.demo.snapshot(app.ledger.keys)
             else:
                 snap = app.meet.overlay(app.col.snapshot)
-            return self.send(200, {**snap, "ver": web_ver(), "sys": {"gpu": app.sys.has_gpu}, "diag": DIAG_ON})
+            trip = None
+            if not app.demo:
+                tc, lst = annex.trip_cfg(app.cfg.data), annex.clean(app.cfg.data.get("annexes"))
+                trip = {"see": tc["see"], "share": tc["share"], "room": tc["room"],
+                        "offices": [{"id": x["id"], "name": x["name"], "chat": x["chat"]} for x in lst]}
+                if tc["see"] and lst and not peer:   # travellers: never handed on to another office (no loops)
+                    snap = {**snap, "agents": list(snap.get("agents") or []) + annex.trip_agents(lst, tc["room"])}
+            return self.send(200, {**snap, "ver": web_ver(), "sys": {"gpu": app.sys.has_gpu}, "diag": DIAG_ON, **({"trip": trip} if trip else {})})
         if path == "/api/diag" and DIAG_ON:
             return self.send(200, {"log": list(DIAG_LOG)})
         if path == "/api/agent":
@@ -613,7 +743,7 @@ class H(BaseHTTPRequestHandler):
                 lim = int(arg("limit") or 150)
             except ValueError:
                 lim = 150
-            return self.send(200, chat_view(name, lim))
+            return self.send(200, chat_view(name, lim, arg("scr") == "1"))
         if path == "/api/panestate":
             return self.send(200, {"alt": False, "mouse": False} if app.demo else tmux_io.pane_state(name))
         if path == "/api/screen":
@@ -636,6 +766,15 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if not self.token_ok(parse_qs(u.query)):
             return self.send(401, {"error": "token required", "token": True})
+        import annex
+        if annex.from_peer(self.headers):             # another Meowffice: only the chat's own requests, and only if shared
+            no = annex.peer_refusal({} if self.app.demo else self.app.cfg.data, "POST", u.path)
+            if no:
+                return self.send(*no)
+        if u.path == "/api/upload-video":
+            cl = self.headers.get("Content-Length") or ""
+            code, res = save_video(self.rfile, self.headers.get("Content-Type") or "", int(cl) if cl.isdigit() else 0, bool(self.app.demo))
+            return self.send(code, res, headers=(() if code == 200 else (("Connection", "close"),)))
         d = self.body(UPLOAD_BODY if u.path == "/api/upload" else MAX_BODY)
         if d is None:
             if u.path == "/api/upload" and (self.headers.get("Content-Length") or "0").isdigit() \
@@ -643,6 +782,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send(413, {"error": "10 MB at most", "code": "big"}, headers=(("Connection", "close"),))
             return self.send(400, {"error": "send a JSON object with Content-Type: application/json"})
         app = self.app
+        if u.path.startswith("/annex/"):               # a traveller's chat: relayed to the office it lives in (annex.py)
+            return self.annex_post(u.path, d)
         if u.path == "/api/upload":
             code, res = save_upload(d, bool(app.demo))
             return self.send(code, res)
@@ -681,6 +822,13 @@ class H(BaseHTTPRequestHandler):
         name = str(d.get("tmux") or "")
         if not app.live(name):
             return self.send(404, {"error": "no such session"})
+        if u.path == "/api/click":       # a press in the chat's screen popup → a mouse click on that cell
+            x, y = d.get("x"), d.get("y")
+            if not (isinstance(x, int) and isinstance(y, int)):
+                return self.send(400, {"error": "x and y must be numbers"})
+            if app.demo:
+                return self.send(200, {"ok": False, "demo": True})
+            return self.send(200, {"ok": tmux_io.click(name, x, y)})
         if u.path == "/api/input":
             data = d.get("data")
             if not isinstance(data, str) or len(data) > 100_000:

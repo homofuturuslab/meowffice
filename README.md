@@ -50,6 +50,8 @@ Seeing at a glance who is working, who is resting and who is waiting for me turn
   install for each agent program. Say "set up my Meowffice" and they seat, name and dress everyone.
 - **Gadgets.** Put a 3D viewer on an agent's desk and a `.glb` model opens above its chat, so you can turn it and
   zoom in while you talk about it.
+- **Travellers.** Run it on more than one computer and the agents of the others can sit in a travellers' room here,
+  ready to chat. You choose, on each computer, whether to see the others and whether to be seen.
 - **Wake and sleep.** Drag a sleeping agent into a room to start it again, or drag a running one to the lounge to put
   it to sleep.
 - **English, 한국어, 日本語.** The interface comes in all three. The code is standard-library Python and plain
@@ -503,6 +505,8 @@ cp office.example.json office.json     # or ~/.config/meowffice/office.json
 | `bots` | `[{"id", "name", "category", "room", "status_file"}]`. A bot is anything that writes `{"state": "running|idle|failed|rest", "title": "…", "at": <unix time>}` to its status file. |
 | `board` | `{"room", "items": [{"label", "value" or "file" + "key", "sub", "color"}]}` — up to three numbers on a wall. Optional `"link"` (a path under `web/` or an http(s) address) and `"title"`: tapping the board opens that page over the office. |
 | `gadgets` | `[{"id", "kind": "viewer3d", "name", "room", "model": "~/scene.glb"}]` — a 3D viewer kept in a room. Optional: `"sky"` (a 360° picture, `.jpg` / `.png` / `.webp`: the background and the light), `"baked": true` (the model's colours are final, no tone mapping), `"orbit": [azimuth°, polar°, distance]` and `"target": [x, y, z]` for the first view, `"scene"` (a name for the gadget's own model) and `"scenes": [{"name", "model", "baked", "orbit", "target"}]` for more models in the same viewer (12 in all). Only the listed files are served. Plain `.glb` only (no Draco, meshopt or KTX2). |
+| `annexes` | `[{"id": "win", "name": "Windows", "url": "https://<machine>.<tailnet>.ts.net", "chat": true}]` — your other Meowffice computers, for the travellers' room. `https` and a `.ts.net` address only. `"chat": true` lets you chat with their agents from here. |
+| `trip` | `{"see": true, "share": false}` — set by **Settings → Travellers**: show the other computers' agents here; let the other computers show this one's. `"room"` names the travellers' room (default `trip`). |
 | `species` | The default office animals: `cat`, `dog`, `zoo`, `dino`, `ocean`, `toy`. |
 | `ui_theme` | Written by the page: the animals, city, weather place and light / dark shared by every device. |
 | `manager` | The office manager's empty tmux session: `false` turns it off, a string uses that session name instead of `office-manager`. |
@@ -546,6 +550,18 @@ Meowffice keeps listening on `127.0.0.1`; Tailscale Serve proxies to it and adds
 the server knows the `.ts.net` address is safe to accept. Do not use `tailscale funnel`: it puts the office on the
 public internet, and Meowffice refuses those requests. To turn Tailscale Serve off again, run
 `tailscale serve --https=443 off`.
+
+### Your other computers (travellers)
+
+With Meowffice on two or more computers of the same tailnet, each served with `tailscale serve`:
+
+1. On the computer you look at, list the others under `annexes` in `office.json` (their `https://….ts.net` address, and `"chat": true` to talk to their agents).
+2. On each of the others, open **Settings → Travellers** and tick **Show this computer's agents in my other offices**.
+3. Their awake agents appear in the travellers' room. Untick **Show the agents of my other computers' offices in the travellers' office** to hide them again.
+
+Only the addresses you listed are fetched, only inside your tailnet, and a traveller's chat can read and type, nothing
+more (no uploads, no office changes, no sleep / wake, no meetings). Each relayed input is noted, without its text, in
+`~/.meowffice/annex.log`.
 
 ## Use it from other devices — safely
 

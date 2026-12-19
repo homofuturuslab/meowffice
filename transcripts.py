@@ -10,6 +10,7 @@ JA: エージェントの発言を読むだけ: Claude Code の会話記録（~/
 """
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -68,15 +69,72 @@ def _short(s: str, n: int = 90) -> str:
 def claude_sessions() -> dict:
     """tmux session name → live Claude Code session (~/.claude/sessions/<pid>.json)."""
     out: dict = {}
+    jobs: dict = {}
     for f in (CLAUDE / "sessions").glob("*.json"):
         j = read_json(f)
         if not isinstance(j, dict):
             continue
         tm = (j.get("tmux") or "").split(":")[0]
-        if tm and _alive(j.get("pid")):
+        if not _alive(j.get("pid")):
+            continue
+        if j.get("jobId"):
+            jobs[j["jobId"]] = j
+        if tm:
             if tm not in out or j.get("updatedAt", 0) > out[tm].get("updatedAt", 0):
                 out[tm] = j
+    # A session sent to the background goes on in another process and another transcript; the one in the pane only names
+    # it (parkedJobId) and its own transcript stops. The conversation, status and link are the background one's.
+    for tm, j in out.items():
+        job = j.get("parkedJobId")
+        if not job:
+            continue
+        if job not in jobs:
+            job = _resumed(j) or job
+        if job in jobs:
+            out[tm] = {**j, **{k: v for k, v in jobs[job].items() if k not in ("pid", "tmux", "name") and v is not None}}
+        elif isinstance(job, str) and re.fullmatch(r"[0-9a-f-]{8,36}", job):   # it has ended: what it wrote is still the conversation
+            hit = next(transcript_path(j.get("cwd", ""), "x").parent.glob(job + "*.jsonl"), None)
+            if hit:
+                out[tm] = {**j, "sessionId": hit.stem}
     return out
+
+
+_resumed_cache: dict = {}
+
+
+def _resumed(j: dict) -> str | None:
+    """/resume on a conversation that is running in the background: the pane then shows that one, but parkedJobId names a
+    job that was never started. Its real id is only in what /resume printed, at the end of the pane's own transcript:
+    Opening "name", running in the background (957d4031)"""
+    p = transcript_path(j.get("cwd", ""), j.get("sessionId", ""))
+    try:
+        st = p.stat()
+        key = (st.st_mtime, st.st_size)
+        hit = _resumed_cache.get(str(p))
+        if hit and hit[0] == key:
+            return hit[1]
+        with open(p, "rb") as f:
+            f.seek(max(0, st.st_size - 200_000))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    job = None
+    for line in reversed(lines):
+        if "running in the background (" not in line:
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        c = e.get("content")
+        if e.get("subtype") != "local_command" or not isinstance(c, str):
+            continue
+        m = re.match(r"<local-command-stdout>Opening .*running in the background \(([0-9a-f]{8})\)", c, re.S)
+        if m:
+            job = m.group(1)
+            break
+    _resumed_cache[str(p)] = (key, job)
+    return job
 
 
 def transcript_path(cwd: str, session_id: str) -> Path:
@@ -307,6 +365,11 @@ def chat_breaks(path: Path) -> list:
 #     タグだけを消して中の文章は残す（そうしないと注入マークアップに見えてメッセージが消えていた）。
 _PASTED = re.compile(r"</?pasted_content\b[^>]*>")
 _CMD_NAME = re.compile(r"<command-name>(.*?)</command-name>", re.S)
+_STDOUT = re.compile(r"<local-command-stdout>(.*?)</local-command-stdout>", re.S)
+_STDERR = re.compile(r"<local-command-stderr>(.*?)</local-command-stderr>", re.S)
+_CMD_ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
+_BASH_IN = re.compile(r"<bash-input>(.*?)</bash-input>", re.S)
+_BASH_OUT = re.compile(r"<bash-(?:stdout|stderr)>(.*?)</bash-(?:stdout|stderr)>", re.S)
 
 # ───────────────────────────────────────── chat images (allow-list)
 # EN: Images in the chat: files Claude sent with SendUserFile, and images the user pasted (stored in the transcript as
@@ -357,7 +420,29 @@ def _user_item(raw: str, id_: str, ts: str) -> dict | None:
     """One user message as a chat item, or None when nothing of it is the user's own text. Used for ordinary user lines
     and for messages sent while the agent was working (stored as queued_command attachments), so both show pasted
     pictures as pictures."""
-    t = _INJECT.sub("", _CMD_NAME.sub(r"/\1", _PASTED.sub("", raw))).strip()
+    # A command and what it printed are separate records. What it printed, or its error, is the agent's side, as terminal
+    # text (colours kept); "none" marks one that printed nothing, so the page can say so. The same goes for "! command".
+    head = raw.lstrip()
+    if head.startswith("<bash-input>"):
+        m = _BASH_IN.match(head)
+        return {"id": id_, "role": "u", "kind": "cmd", "text": "! " + m.group(1).strip()[:8000], "ts": ts} if m else None
+    outs = None
+    if head.startswith(("<bash-stdout>", "<bash-stderr>")):
+        outs = _BASH_OUT.findall(head)
+    elif head.startswith(("<local-command-stdout>", "<local-command-stderr>")):
+        outs = _STDOUT.findall(head) + [html.unescape(x) for x in _STDERR.findall(head)]
+    if outs is not None:
+        text = "\n".join(x.strip("\n") for x in outs if x.strip())[:12000]
+        it = {"id": id_, "role": "a", "kind": "out", "text": text, "ts": ts}
+        if not text:
+            it["none"] = True
+        return it
+    if head.startswith(("<command-name>", "<command-message>")) and (m := _CMD_NAME.search(head)):
+        # The command as it was typed: its name and what followed it.
+        args = _CMD_ARGS.search(head)
+        rest = _CMD_ARGS.sub("", _CMD_NAME.sub("", head, count=1), count=1)
+        raw = f"/{m.group(1).strip().lstrip('/')} {args.group(1).strip() if args else ''}".rstrip() + "\n" + rest
+    t = _INJECT.sub("", _PASTED.sub("", raw)).strip()
     # Pasted images are stored as "[Image: source: path]" — drop the marker, show the picture
     imgs = [m for m in _IMG_SRC.findall(t) if _img_allow(m)]
     t = _IMG_SRC.sub("", t).strip()
@@ -427,6 +512,18 @@ def chat_items(path: Path, limit: int = 150) -> list:
                 it = _user_item(a["prompt"], e.get("uuid", ""), a.get("timestamp") or e.get("timestamp", ""))
                 if it:
                     items.append(it)
+            continue
+        if role == "system" and e.get("subtype") == "local_command" and isinstance(e.get("content"), str) and not e.get("isSidechain"):
+            it = _user_item(e["content"], e.get("uuid", ""), e.get("timestamp", ""))   # a /command, or what it printed
+            if it:
+                items.append(it)
+            continue
+        if role == "system" and e.get("subtype") == "bridge_status" and isinstance(e.get("content"), str) and not e.get("isSidechain"):
+            # /remote-control prints nothing; its answer is this record, just after. (Also written at start: not shown then.)
+            if items and items[-1].get("none"):
+                items[-1].pop("none")
+                items[-1]["text"] = e["content"].strip()[:12000]
+                items[-1]["wrap"] = True   # a sentence with an address, not a table: wrapped so all of it shows
             continue
         if role not in ("user", "assistant") or e.get("isSidechain"):
             continue
@@ -508,12 +605,31 @@ def last_ask(path: Path) -> dict | None:
     return None
 
 
-def chat_view(tmux: str, limit: int = 150) -> dict:
+def _live(lines: list, agy: bool, items: list) -> dict | None:
+    """What the screen shows of the turn in progress (menus.live_reply); its text is dropped once the transcript has it."""
+    lv = menus.live_reply(lines, agy)
+    if not lv:
+        return None
+    key = re.sub(r"\W+", "", lv["text"])[:40]
+    for it in reversed(items or []):
+        if it.get("role") == "u":
+            break
+        if it.get("kind") == "text":
+            if key and key in re.sub(r"\W+", "", it.get("text") or ""):
+                lv["text"] = ""
+            break
+    return lv if any(lv.values()) else None
+
+
+def chat_view(tmux: str, limit: int = 150, scr: bool = False) -> dict:
     """Everything the chat popup needs for one session: bubbles, the prompt on screen,
     whether the input box is blocked or has leftover text, and Claude Code's queue."""
     raw = tmux_io.capture_raw(tmux)
     lines = menus.plain(raw)
     pr = menus.prompt(lines)
+    # The screen itself, for a card in the chat: asked for (after a /command), or the agent's normal screen is not up.
+    # (scr: the page sent a /command, so a menu on screen is that command's and goes to the popup too.)
+    panel = lambda: tmux_io.visible_raw(tmux) if ((scr and pr) or (not pr and not menus.has_input_box(lines))) else None
     cs = claude_sessions().get(tmux)
     if cs:
         tp = transcript_path(cs.get("cwd", ""), cs.get("sessionId", ""))
@@ -529,7 +645,7 @@ def chat_view(tmux: str, limit: int = 150) -> dict:
             if ask and ask["options"] and pr["rows"] and ask["options"][0]["label"].strip() == pr["rows"][0]["label"].strip():
                 pr["ask"] = ask
         return {"tmux": tmux, "source": "claude", "items": items, "more": more, "prompt": pr,
-                "waiting": _chat_waiting.get(str(tp), []),
+                "waiting": _chat_waiting.get(str(tp), []), "live": None if pr else _live(lines, False, items), "screen": panel(),
                 "blocked": bool(not pr and menus.blocked(lines)), "box": "" if pr else menus.input_box(raw)}
     conv = agy_conversation(tmux)
     if conv:
@@ -537,8 +653,14 @@ def chat_view(tmux: str, limit: int = 150) -> dict:
         items = agy_items(conv, limit)
         hit = _agy_cache.get(conv)
         more = bool(hit) and (len(hit[2]) > len(items) or hit[5])
-        return {"tmux": tmux, "source": "agy", "items": items, "more": more, "prompt": pr}
-    return {"tmux": tmux, "source": "", "items": None, "prompt": pr}
+        return {"tmux": tmux, "source": "agy", "items": items, "more": more, "prompt": pr,
+                "live": None if pr else _live(lines, True, items), "screen": panel()}
+    # Anything else: a plain shell is cut at its prompts into bubbles; a full-screen program is shown as it is.
+    if tmux_io.pane_state(tmux)["alt"]:
+        return {"tmux": tmux, "source": "screen", "items": [], "more": False, "prompt": pr, "screen": tmux_io.visible_raw(tmux)}
+    wide = tmux_io.capture_raw(tmux, 400)
+    return {"tmux": tmux, "source": "shell", "items": menus.shell_items(menus.plain(wide), wide), "more": False, "prompt": pr,
+            "screen": tmux_io.visible_raw(tmux) if scr else None}
 
 
 # ───────────────────────────────────────── Antigravity CLI (agy) conversations
@@ -585,7 +707,10 @@ def _pb_strings(b: bytes, depth: int = 0, path: str = "") -> list:
             p = f"{path}.{f}"
             try:
                 s = chunk.decode("utf-8")
-                ok = len(s) >= 2 and sum(ch.isprintable() or ch in "\n\t\r" for ch in s) / len(s) > 0.97
+                # One printable character is text too (a one-word reply such as "어"): a 1-byte or one-character chunk
+                # cannot be a whole nested message.
+                ok = (len(s) >= 2 and sum(ch.isprintable() or ch in "\n\t\r" for ch in s) / len(s) > 0.97) or (
+                    len(s) == 1 and s.isprintable() and not s.isspace())
             except UnicodeDecodeError:
                 s, ok = "", False
             if ok:
@@ -870,6 +995,8 @@ def agy_items(conv: str, limit: int = 150) -> list:
             t = (f"⏰ {title}\n{body}" if title else head).strip()
             if t:
                 items.append({"id": f"g{idx}", "role": "s", "kind": "text", "text": t[:1500], "ts": ts})
+        elif stype == 23:                                # /compact done: the terminal draws a "Conversation compacted" rule
+            items.append({"id": f"g{idx}", "role": "s", "kind": "text", "text": "Conversation compacted", "ts": ts})
         elif stype == 17:
             t = first(".24.3.1")
             if t:

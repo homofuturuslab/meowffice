@@ -49,6 +49,8 @@ tmux 세션은 무엇이든 동물로 나타납니다. 누르면 그 세션의 �
   연결할 수 있습니다. "내 냥피스 꾸며 줘"라고 하면 에이전트들을 자리에 앉히고 이름과 옷을 정해 줍니다.
 - **가젯.** 에이전트 책상에 3D 뷰어를 올리면 그 에이전트의 대화창 위에 `.glb` 모델이 열립니다. 이야기하면서 돌려
   보고 확대할 수 있습니다.
+- **출장자.** 여러 컴퓨터에서 쓰면 다른 컴퓨터의 에이전트가 이 사무실의 출장자 사무실에 앉아, 바로 대화할 수 있습니다.
+  다른 컴퓨터를 볼지, 내 에이전트를 보여 줄지는 컴퓨터마다 고릅니다.
 - **깨우고 재울 수 있습니다.** 자는 에이전트를 방으로 끌어다 놓으면 다시 켜지고, 라운지로 끌어다 놓으면 잠듭니다.
 - **영어, 한국어, 일본어를 지원합니다.** 파이썬 표준 라이브러리와 순수 자바스크립트만 써서 `pip install` 도 빌드도 필요
   없습니다.
@@ -493,6 +495,8 @@ cp office.example.json office.json     # 또는 ~/.config/meowffice/office.json
 | `bots` | `[{"id", "name", "category", "room", "status_file"}]`. 상태 파일에 `{"state": "running|idle|failed|rest", "title": "…", "at": <유닉스 시각>}` 을 쓰는 것이면 무엇이든 봇입니다. |
 | `board` | `{"room", "items": [{"label", "value" 또는 "file" + "key", "sub", "color"}]}` — 벽에 숫자 최대 세 개. `"link"`(`web/` 아래 경로나 http(s) 주소)와 `"title"` 을 적으면 게시판을 눌렀을 때 그 페이지가 사무실 위에 열립니다. |
 | `gadgets` | `[{"id", "kind": "viewer3d", "name", "room", "model": "~/scene.glb"}]` — 방에 두는 3D 뷰어. 선택: `"sky"`(360° 그림, `.jpg` / `.png` / `.webp`: 배경과 빛이 됩니다), `"baked": true`(모델 색을 그대로 냅니다), 첫 시점 `"orbit": [방위°, 고도°, 거리]`·`"target": [x, y, z]`, `"scene"`(가젯 자체 모델의 이름), 같은 뷰어에 모델을 더 넣는 `"scenes": [{"name", "model", "baked", "orbit", "target"}]`(모두 합쳐 12개). 적어 둔 파일만 내보냅니다. 압축하지 않은 `.glb` 만 엽니다(Draco·meshopt·KTX2 는 안 됩니다). |
+| `annexes` | `[{"id": "win", "name": "Windows", "url": "https://<machine>.<tailnet>.ts.net", "chat": true}]` — 출장자 사무실에 보일 내 다른 냥피스 컴퓨터. `https` 와 `.ts.net` 주소만 됩니다. `"chat": true` 면 여기서 그 컴퓨터 에이전트와 대화합니다. |
+| `trip` | `{"see": true, "share": false}` — **설정 → 출장자** 가 씁니다: 다른 컴퓨터 에이전트를 여기 보기 / 이 컴퓨터 에이전트를 다른 사무실에 보이기. `"room"` 은 출장자 사무실 방 이름(기본 `trip`). |
 | `species` | 기본 사무실 동물: `cat`, `dog`, `zoo`, `dino`, `ocean`, `toy`. |
 | `ui_theme` | 화면에서 바꾼 값이 기록되는 자리입니다. 모든 기기가 함께 쓰는 동물, 도시, 날씨 위치, 밝게/어둡게가 들어갑니다. |
 | `manager` | 오피스 관리자의 빈 tmux 세션. `false` 로 적으면 만들지 않고, 문자열을 적으면 `office-manager` 대신 그 세션 이름을 씁니다. |
@@ -534,6 +538,17 @@ cp office.example.json office.json     # 또는 ~/.config/meowffice/office.json
 이때도 냥피스는 `127.0.0.1` 에서만 요청을 받습니다. Tailscale Serve 가 요청을 그쪽으로 전달하면서 사용자 신원 헤더를 붙이고,
 서버는 그 헤더를 보고 `.ts.net` 주소로 온 요청을 받아도 되는지 판단합니다. `tailscale funnel` 은 사용하지 마세요. 인터넷
 전체에 공개됩니다(냥피스는 그런 요청을 거절합니다). 끄려면 `tailscale serve --https=443 off` 를 실행합니다.
+
+### 내 다른 컴퓨터 (출장자)
+
+같은 tailnet 의 컴퓨터 두 대 이상에서 냥피스를 `tailscale serve` 로 열어 두었다면:
+
+1. 보고 있는 컴퓨터의 `office.json` 에 다른 컴퓨터들을 `annexes` 로 적습니다(`https://….ts.net` 주소, 대화하려면 `"chat": true`).
+2. 다른 컴퓨터마다 **설정 → 출장자** 에서 **이 컴퓨터의 에이전트를 내 다른 사무실에 보이기** 를 켭니다.
+3. 깨어 있는 에이전트가 출장자 사무실에 나타납니다. **내 다른 컴퓨터 사무실의 에이전트를 출장자 사무실에 보기** 를 끄면 다시 숨습니다.
+
+적어 둔 주소만, tailnet 안에서만 가져오고, 출장자 대화는 읽고 입력하는 것만 됩니다(올리기·사무실 바꾸기·재우기·깨우기·회의는
+안 됩니다). 넘겨준 입력은 글 내용 없이 `~/.meowffice/annex.log` 에 적힙니다.
 
 ## 다른 기기에서 안전하게 쓰기
 

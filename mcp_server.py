@@ -34,6 +34,8 @@ import office_edit as E  # noqa: E402
 
 PROTOCOL = "2025-06-18"
 OFFICE_URL = os.environ.get("MEOWFFICE_URL", "http://127.0.0.1:8765")
+if not OFFICE_URL.lower().startswith(("http://", "https://")):  # only a web address, never file: or others
+    OFFICE_URL = "http://127.0.0.1:8765"
 FURS, DOG_FURS, ANIMALS, OUTFITS, ACCS = E.FURS, E.DOG_FURS, E.ANIMALS, E.OUTFITS, E.ACCS
 BOT_STATES = ["running", "idle", "failed", "rest"]
 CATEGORIES = E.CATEGORIES
@@ -309,7 +311,7 @@ def handle(m: dict):
     if method == "initialize":
         return _reply(id_, {"protocolVersion": (m.get("params") or {}).get("protocolVersion") or PROTOCOL,
                             "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "meowffice", "version": "0.4.0"},
+                            "serverInfo": {"name": "meowffice", "version": "0.4.1"},
                             "instructions": INSTRUCTIONS})
     if method == "ping":
         return _reply(id_, {})

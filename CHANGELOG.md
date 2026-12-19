@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.4.1 — 2026-12-19
+
+- **Travellers**: if you run Meowffice on more than one computer in your tailnet, the agents awake on the others can sit in a **travellers' room** in this office, named "<agent> · <computer>". Click one to chat with it as with your own agents; the chat goes through this server, to the addresses you list under `annexes` in `office.json` only. Two choices in **Settings → Travellers**: *show the agents of my other computers' offices in the travellers' office* (on) and *show this computer's agents in my other offices* (off until you turn it on). With the second off, other offices are refused. The room is made the first time it is needed, just above the lowest floor; travellers are never passed on, so two offices showing each other do not multiply.
+- Chat: a `/command` and what it printed now show as bubbles, kept or dropped the way Claude Code's own transcript keeps them (so `/compact` stays, `/usage` does not).
+- Chat: the live bubble no longer flickers while the dot of a collapsed "Calling … (ctrl+o to expand)" line blinks.
+- Chat with agy: one-character messages are read, and `/compact` draws a "Conversation compacted" line.
+- Chat: on a phone with a real keyboard attached, Enter sends; ↑ / ↓ keep walking the agent's history while the box shows a recalled message.
+- Desktop chat windows stop above the agent bar when maximised, tiled or dragged down; the tile button moved.
+- Windows: PowerShell (`PS C:\dir> `) and cmd (`C:\dir>`) prompts cut a shell's screen into one bubble per command, and an idle shell shows "Waiting".
+- Small hardening: the MCP server only talks to an `http(s)` office address; change-detection hashes are marked as not for security.
+
 ## v0.4.0 — 2026-12-14
 
 - **Gadgets**, a third kind of thing next to agents and bots: something an agent works with while you talk. The first one is a **3D viewer**. List a `.glb` model under `gadgets` in `office.json` and a small monitor stands in that room; drag it onto an agent's desk (or click it, or use **Open with a gadget** in the agent's menu) and the model opens above that agent's chat. Drag to turn, wheel or pinch to zoom, right-drag or two fingers to move; a 360° picture can be the sky and the light, and one viewer can hold up to 12 models ("scenes"). View only. Only the listed files are served, and three.js (MIT, in `web/vendor`) is loaded only when a viewer is opened.

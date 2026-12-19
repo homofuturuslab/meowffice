@@ -79,7 +79,7 @@ function meetWinPlace() {
   if (!deskChat()) { meetWinDrop(); return; }
   let r = null;
   try { r = JSON.parse(ls('mw.meetwin') || 'null'); } catch { r = null; }
-  const W = innerWidth, H = innerHeight;
+  const W = innerWidth, H = cwFloor();
   const w = Math.min(Math.max(MEET_MIN.w, r?.w || Math.min(560, W * 0.96)), W - 8), h = Math.min(Math.max(MEET_MIN.h, r?.h || Math.min(H * 0.8, 720)), H - 8);
   const x = Math.min(Math.max(4, r?.x ?? (W - w) / 2), W - w - 4), y = Math.min(Math.max(MEET_EAR + 4, r?.y ?? (H - h) / 2), H - h - 4);
   box.classList.add('deskwin', 'chatwin'); box.setAttribute('aria-modal', 'false');
@@ -115,11 +115,11 @@ $('#meet').addEventListener('mousedown', (e) => {
     const dx = ev.clientX - sx, dy = ev.clientY - sy;
     if (!grip) {
       box.style.left = Math.min(Math.max(-ow + 80, ox + dx), innerWidth - 80) + 'px';
-      box.style.top = Math.min(Math.max(4, oy + dy), innerHeight - 40) + 'px';
+      box.style.top = Math.min(Math.max(4, oy + dy), cwFloor() - 40) + 'px';
       return;
     }
     if (dir.includes('e')) box.style.width = Math.max(MEET_MIN.w, Math.min(ow + dx, innerWidth - ox - 2)) + 'px';
-    if (dir.includes('s')) box.style.height = Math.max(MEET_MIN.h, Math.min(oh + dy, innerHeight - oy - 2)) + 'px';
+    if (dir.includes('s')) box.style.height = Math.max(MEET_MIN.h, Math.min(oh + dy, cwFloor() - oy - 2)) + 'px';
     if (dir.includes('w')) { const nx = Math.max(2, Math.min(ox + dx, ox + ow - MEET_MIN.w)); box.style.left = nx + 'px'; box.style.width = (ox + ow - nx) + 'px'; }
     if (dir.includes('n')) { const ny = Math.max(2, Math.min(oy + dy, oy + oh - MEET_MIN.h)); box.style.top = ny + 'px'; box.style.height = (oy + oh - ny) + 'px'; }
   };
@@ -193,7 +193,7 @@ function meetRender() {
   const sig = 'h' + L.past.length + (L.past[0]?.id || '') + (L.past[0]?.minutes || '') + lang;
   if (sig === meet.sig) return;
   meet.sig = sig;
-  const awake = (data?.agents || []).filter((a) => a.state !== 'sleep' && !a.guest || (a.state !== 'sleep' && a.guest));
+  const awake = (data?.agents || []).filter((a) => !a.ax && a.state !== 'sleep' && !a.guest || (a.state !== 'sleep' && a.guest));
   const free = (a) => a.state === 'idle' && !a.asks && ['claude', 'agy'].includes(a.kind);
   body.innerHTML = L.demo ? `<p class="mt-none">${esc(t('mt_demo'))}</p>` : `<form id="mt-form">
     <label class="mt-l">${esc(t('mt_topic'))}<textarea name="topic" rows="3" maxlength="600" required placeholder="${esc(t('mt_topicHint'))}"></textarea></label>

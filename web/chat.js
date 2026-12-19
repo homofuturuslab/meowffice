@@ -199,7 +199,7 @@ function chatLabels() {
   $('#chat-retry').textContent = t('retry');
   // A window opened on a plain shell keeps up when an agent starts in it later (or quits): the chat button follows.
   const now = chat && data?.agents?.find((x) => x.id === chat.id);
-  if (now && now.kind !== chat.kind) { chat.kind = now.kind; $('#chat-mode').hidden = !(now.kind === 'claude' || now.kind === 'agy'); }
+  if (now && now.kind !== chat.kind) { chat.kind = now.kind; $('#chat-mode').hidden = false; }
   if (chat) { const b = $('#chat-mode'), toTerm = chat.mode === 'talk', lab = toTerm ? t('modeTerm') : t('modeTalk');
     b.innerHTML = toTerm ? ICO.term : ICO.talk; b.title = lab; b.setAttribute('aria-label', lab); }
   if (chat) {
@@ -243,7 +243,7 @@ chatWinPlace();   // desktop: resizable/movable window at its remembered place
   term.open($('#chat-term'));
   if (!CHAT_ONLY) { markSeen(a.id); if (data) render(data); }   // its report (!) counts as seen (a chat window: the main page did it)
   // Claude and agy open in the bubble view, with a header button to switch to the terminal. Shells: terminal only.
-  const talks = a.kind === 'claude' || a.kind === 'agy';
+  const talks = true;   // every session has a chat view: agents from their transcript, a shell cut at its prompts, anything else as a screen card
   chat = { id: a.id, term, fit, kind: a.kind, mode: talks ? 'talk' : 'term', attached: null,
     avatar: $('#chat-face').toDataURL(), sig: '', queue: [], h: '', fails: 0, limit: 150 };
   // Typing straight into the terminal. On phones xterm breaks up Korean jamo while composing, so phones type
@@ -515,10 +515,248 @@ function mdBlocks(p) {
   flush();
   return out.join('<br>');
 }
+// Terminal colours → HTML (for a shell's output and the screen card): SGR colours, bold, dim, underline, reverse.
+const ANSI16 = ['#2b2a36', '#ff6a55', '#5fbf7a', '#e8c35a', '#6f9bd8', '#c58fd8', '#5fc8c8', '#d9d6e6', '#6f6b85', '#ff8f7d', '#8ee0a2', '#ffe08a', '#9bbcf0', '#e0b0f0', '#8fe6e6', '#ffffff'];
+function ansi256(n) {
+  if (n < 16) return ANSI16[n];
+  if (n >= 232) { const v = 8 + (n - 232) * 10; return `rgb(${v},${v},${v})`; }
+  const k = n - 16, f = (v) => (v ? 55 + v * 40 : 0);
+  return `rgb(${f(Math.floor(k / 36))},${f(Math.floor(k / 6) % 6)},${f(k % 6)})`;
+}
+function ansi(s) {
+  let out = '', st = {}, open = false;
+  const span = () => {
+    const css = [], fg = st.rev ? st.bg || '#121019' : st.fg, bg = st.rev ? st.fg || '#d9d6e6' : st.bg;
+    if (fg) css.push('color:' + fg); if (bg) css.push('background:' + bg);
+    if (st.b) css.push('font-weight:700'); if (st.d) css.push('opacity:.6'); if (st.u) css.push('text-decoration:underline'); if (st.i) css.push('font-style:italic');
+    if (open) out += '</span>';
+    open = css.length > 0;
+    if (open) out += `<span style="${css.join(';')}">`;
+  };
+  const parts = String(s).split(/\x1b\[([0-9;:]*)m/);
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 2 === 0) { out += esc(parts[i].replace(/\x1b\[[0-9;:?]*[A-Za-z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)?/g, '')); continue; }
+    const c = parts[i].split(/[;:]/).map((x) => +x || 0);
+    for (let k = 0; k < c.length; k++) {
+      const n = c[k];
+      if (n === 0) st = {}; else if (n === 1) st.b = 1; else if (n === 2) st.d = 1; else if (n === 3) st.i = 1; else if (n === 4) st.u = 1; else if (n === 7) st.rev = 1;
+      else if (n === 22) { st.b = 0; st.d = 0; } else if (n === 23) st.i = 0; else if (n === 24) st.u = 0; else if (n === 27) st.rev = 0;
+      else if (n >= 30 && n <= 37) st.fg = ANSI16[n - 30]; else if (n >= 90 && n <= 97) st.fg = ANSI16[n - 82]; else if (n === 39) st.fg = '';
+      else if (n >= 40 && n <= 47) st.bg = ANSI16[n - 40]; else if (n >= 100 && n <= 107) st.bg = ANSI16[n - 92]; else if (n === 49) st.bg = '';
+      else if (n === 38 || n === 48) {
+        const key = n === 38 ? 'fg' : 'bg';
+        if (c[k + 1] === 5) { st[key] = ansi256(c[k + 2] || 0); k += 2; } else if (c[k + 1] === 2) { st[key] = `rgb(${c[k + 2] || 0},${c[k + 3] || 0},${c[k + 4] || 0})`; k += 4; }
+      }
+    }
+    span();
+  }
+  return out + (open ? '</span>' : '');
+}
+// ── Screen popup: a terminal menu, lightly dressed ──
+// EN: scrParts(lines) reads a /command's screen (as captured, with colours) and finds only what can be pressed: the
+//     tab row ("Settings  [Status]  Config …": the tab with a background is the open one) and the list the "❯" cursor
+//     is in. Everything else stays the terminal's own text. Tabs and rows become buttons that send the arrow keys the
+//     terminal would need (and Enter for a row); nothing is decided here.
+// KO: scrParts(lines) 는 /명령 화면(색 포함)을 읽어 누를 수 있는 것만 찾는다: 탭 줄(배경색이 있는 탭이 열린 탭)과 "❯" 커서가
+//     있는 목록. 나머지는 터미널 글 그대로다. 탭과 줄은 터미널에 필요한 화살표 키(줄은 Enter 까지)를 보내는 단추가 된다.
+// JA: scrParts(lines) は /コマンドの画面（色つき）を読み、押せるものだけを探す: タブ行（背景色のあるタブが開いているタブ）と
+//     「❯」カーソルのあるリスト。ほかは端末の文字のまま。タブと行は、端末に必要な矢印キー（行は Enter まで）を送るボタンになる。
+const scrPlain = (s) => s.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, '').replace(/\x1b\[[0-9;:?]*[A-Za-z]/g, '');
+function scrParts(lines) {
+  const plain = lines.map(scrPlain);
+  let title = '', tabs = null, from = 0;
+  // (A dialog is drawn under a ▔ rule; what is above it is the conversation. Its tab row is in the first lines there.)
+  const top = plain.reduce((a, l, i) => (/^\s*▔{8,}\s*$/.test(l) ? i + 1 : a), 0);
+  for (let i = top; i < Math.min(lines.length, top + 8) && !tabs; i++) {
+    const sel = lines[i].match(/\x1b\[(?:[0-9;]*;)?(?:48;[0-9;]*|7)m([^\x1b]+)/);
+    const toks = plain[i].trim().split(/\s{2,}/).filter(Boolean);
+    if (!sel || toks.length < 3 || toks.some((x) => x.length > 18)) continue;
+    // The dialog's name comes first, styled (bold, perhaps coloured) and not the open tab; the other tabs are plain.
+    const ti = lines[i].match(/^\s*(?:\x1b\[[0-9;]*m)+([^\x1b]+)\x1b\[/);
+    if (ti && ti[1].trim() === toks[0] && toks[0] !== sel[1].trim()) { title = toks.shift(); }
+    const cur = toks.indexOf(sel[1].trim());
+    if (cur < 0) continue;
+    tabs = { names: toks, cur, at: toks.map((n) => [plain[i].indexOf(n) + 2, i + 1]) }; from = i + 1;
+    // A tab row too long for the screen goes on in the next line, set in.
+    while (from < lines.length && /^\s{6,}\S/.test(plain[from]) && !/\x1b\[/.test(lines[from])) {
+      const more = plain[from].trim().split(/\s{2,}/);
+      if (more.some((x) => x.length > 18)) break;
+      tabs.names.push(...more); tabs.at.push(...more.map((n) => [plain[from].indexOf(n) + 2, from + 1])); from++;
+    }
+  }
+  // No tabs: a dialog starts under the last rule above its cursor (what is left of the conversation above is dropped),
+  // and a bold line on its own right there is its title.
+  const isRule = (l) => /^\s*[─━▔▁═]{8,}\s*$/.test(l);
+  if (!tabs) {
+    from = top;
+    const c0 = plain.findIndex((l, i) => i >= top && /^\s*❯\s/.test(l)), end = c0 >= 0 ? c0 : plain.length;
+    for (let i = top; i < end; i++) if (isRule(plain[i])) from = i + 1;
+    let j = from; while (j < plain.length && !plain[j].trim()) j++;
+    const h = j < plain.length && lines[j].match(/^\s*\x1b\[1m([^\x1b]+)\x1b\[0m\s*$/);
+    if (h) { title = h[1].trim(); from = j + 1; }
+  }
+  // The list: rows at the cursor's indent; deeper rows continue the one above; "↓ 23 more" scrolls.
+  const ci = plain.findIndex((l, i) => i >= from && /^\s*❯\s/.test(l));
+  const rows = plain.map(() => null);   // per line: {k: item number} | undefined
+  let curK = -1;
+  if (ci >= 0) {
+    // (A list of choices marks the chosen one with ✔ and sets the others two columns in: both are rows there.)
+    const ind = plain[ci].indexOf('❯') + 2, curCol = plain[ci].search(/[^\s❯]/);
+    const marked = /❯\s+[✔✓]/.test(plain[ci]) || curCol === ind + 2, col = (l) => l.search(/[^\s❯]/);
+    const isItem = (l) => (marked ? (col(l) === ind + 2 || col(l) === ind) : col(l) === ind);
+    const isMore = (l) => /^\s*[↓↑] \d+ more/.test(l), inList = (l) => l.trim() && (isItem(l) || /^\s*$/.test(l.slice(0, ind + 1)));
+    let a = ci, z = ci;
+    // (Groups of rows may be set apart by one empty line; a row that cannot be chosen, like a group's heading, is
+    // still drawn as a row: pressing it does nothing, see scrGo.)
+    const up = (i) => (i - 1 >= from && inList(plain[i - 1]) ? 1 : i - 2 >= from && !plain[i - 1].trim() && isItem(plain[i - 2]) ? 2 : 0);
+    const dn = (i) => (i + 1 < plain.length && inList(plain[i + 1]) ? 1 : i + 2 < plain.length && !plain[i + 1].trim() && isItem(plain[i + 2]) ? 2 : 0);
+    for (let s; (s = up(a));) a -= s;
+    for (let s; (s = dn(z));) z += s;
+    let k = -1;
+    for (let i = a; i <= z; i++) {
+      if (!plain[i].trim()) continue;
+      if (isMore(plain[i])) { rows[i] = { more: plain[i].trim()[0] === '↓' ? 1 : -1 }; continue; }
+      if (isItem(plain[i])) k++;
+      if (k >= 0) rows[i] = { k };
+      if (i === ci) curK = k;
+    }
+    const last = k;
+    rows.forEach((x) => { if (x && x.more) x.k = x.more > 0 ? last + 1 : -1; });
+  }
+  // focus: the cursor is live (not greyed out: then the keys are with the tab row or a search box above the list).
+  // canTab: the screen says the left / right keys switch tabs now (in a list they may change a value instead).
+  const focus = ci >= 0 && !/\x1b\[(?:2|38;5;24\d)m❯/.test(lines[ci]);
+  // (Also when the cursor is not live in a list: with no list, or the keys above it, left / right cannot change a
+  // value. The hint line itself may be cut off on a short screen.)
+  const canTab = plain.some((l) => /←\/→ to switch/.test(l)) || !focus;
+  const text = (k) => plain.filter((_, i) => rows[i] && !rows[i].more && rows[i].k === k).join(' ').replace(/❯/, '').replace(/\s+/g, ' ').trim();
+  // wide: the screen draws with block characters (bars, a heat map): its lines must keep their columns.
+  const wide = plain.some((l, i) => i >= from && /[█▓▒░┃▌▐]|·{6,}/.test(l));
+  // back: a screen opened from another one ("esc to go back"): its button is Back, not ✕.
+  const back = plain.some((l) => /esc to go back/i.test(l));
+  const lineOf = (k) => rows.findIndex((x) => x && !x.more && x.k === k);
+  // Where a click lands (column, row; 1-based, line i of the capture is screen row i + 1): each row's own text, and
+  // two more things that can be clicked in the terminal: a second row of tabs inside a tab ("Overview  Models": the
+  // one with a background is open) and a search box ("⌕ …").
+  rows.forEach((x, i) => { if (x && !x.more) x.at = [plain[i].search(/[^\s❯]/) + 2, i + 1]; });
+  const subs = {}, finds = {};
+  plain.forEach((l, i) => {
+    if (i < from || rows[i]) return;
+    if (/^\s*⌕/.test(l)) { finds[i] = [l.indexOf('⌕') + 3, i + 1]; return; }
+    const sel = lines[i].match(/\x1b\[(?:[0-9;]*;)?(?:48;[0-9;]*|7)m([^\x1b]+)/), toks = l.trim().split(/\s{2,}/).filter(Boolean);
+    if (!sel || toks.length < 2 || toks.some((x) => x.length > 18) || /[█▓▒░]/.test(l)) return;
+    const cur = toks.indexOf(sel[1].trim());
+    if (cur >= 0) subs[i] = { names: toks, cur, at: toks.map((n) => [l.indexOf(n) + 2, i + 1]) };
+  });
+  return { title, tabs, from, rows, curK, focus, canTab, text, wide, isRule, back, ci, lineOf, subs, finds };
+}
+// One screen line → "label   value" as two columns when it has that shape (so a narrow phone wraps each side on its
+// own instead of breaking the terminal's alignment); a deeply indented line continues the value column.
+function scrCols(raw) {
+  const m = raw.match(/^(\s{0,6})(.*?\S)(\s{2,})(\S.*)$/);
+  if (m && scrPlain(m[2]).length <= 40) return `<span class="sc-a${scrPlain(m[2]).length <= 4 ? ' n' : ''}">${ansi(m[2])}</span><span class="sc-b">${ansi(m[4])}</span>`;   // "1." + the rest: a narrow first column
+  const d = raw.match(/^(\s{12,})(\S.*)$/);
+  if (d) return `<span class="sc-a"></span><span class="sc-b">${ansi(d[2])}</span>`;
+  const t = raw.match(/^(\s{0,8})(.*)$/);
+  return `<span class="sc-w${t[1].length >= 5 ? ' in' : ''}">${ansi(t[2])}</span>`;
+}
+function scrHtml(lines) {
+  const p = scrParts(lines);
+  let h = '';
+  if (p.tabs) h += `<div class="scr-tabs">${p.tabs.names.map((n, i) => `<button type="button" class="${i === p.tabs.cur ? 'on' : ''}" data-tab="${i - p.tabs.cur}" data-x="${p.tabs.at[i][0]}" data-y="${p.tabs.at[i][1]}">${esc(n)}</button>`).join('')}</div>`;
+  let open = -2;
+  const body = [];
+  for (let i = p.from; i < lines.length; i++) {
+    const x = p.rows[i];
+    if (x) {
+      const text = `<span class="sc">${scrCols(lines[i].replace(/^(\s*)(?:\x1b\[[0-9;]*m)*❯(?:\x1b\[[0-9;]*m)*/, '$1 '))}</span>`;
+      if (x.k === open && !x.more) { body[body.length - 1] = body[body.length - 1].replace(/<\/button>$/, text + '</button>'); continue; }
+      open = x.more ? -2 : x.k;
+      body.push(`<button type="button" class="scr-row${x.k === p.curK ? (p.focus ? ' on' : ' at') : ''}${x.more ? ' more' : ''}" data-row="${x.k - p.curK}"${x.more ? ' data-more="1"' : ` data-x="${x.at[0]}" data-y="${x.at[1]}"`}>${text}</button>`);
+    } else {
+      open = -2;
+      const sb = p.subs[i], fd = p.finds[i];
+      if (sb) { body.push(`<div class="scr-tabs sub">${sb.names.map((n, j) => `<button type="button" class="${j === sb.cur ? 'on' : ''}" data-sub="${j - sb.cur}" data-x="${sb.at[j][0]}" data-y="${sb.at[j][1]}">${esc(n)}</button>`).join('')}</div>`); continue; }
+      if (fd) { body.push(`<button type="button" class="scr-find" data-find="1" data-x="${fd[0]}" data-y="${fd[1]}">${ansi(lines[i].trim())}</button>`); continue; }
+      if (p.isRule(scrPlain(lines[i]))) body.push('<hr class="scr-hr">');
+      else if (p.wide) body.push(`<div class="scr-l sc-pre">${ansi(lines[i]) || ' '}</div>`);
+      else body.push(`<div class="scr-l sc">${scrCols(lines[i])}</div>`);
+    }
+  }
+  return { title: p.title, back: p.back, html: h + `<div class="scr-body${p.wide ? ' wide' : ''}">${body.join('')}</div>` };
+}
+// A press in the popup → keys, checked against the screen at each step (the same key means different things
+// depending on where the terminal's focus is: in a settings list, left / right change a value).
+//   tab:  only when the screen says left / right switch tabs; otherwise the cursor is first walked back up to the top.
+//   row:  the cursor is walked to that row; pressing the row the cursor is already on sends Enter.
+let scrBusy = false;
+async function scrGo(c, b) {
+  if (scrBusy) return;
+  scrBusy = true;
+  const UP = '\x1b[A', DN = '\x1b[B', LT = '\x1b[D', RT = '\x1b[C';
+  const key = async (seq) => { chatSend({ type: 'input', data: seq }); await nap(260); };
+  const look = async () => { try { const r = await readChat(c); return r.screen && r.screen.length ? scrParts(r.screen) : null; } catch { return null; } };
+  // A real click on that cell of the terminal, when the program takes mouse events (Claude Code does: a click opens
+  // a tab, puts the cursor on a row, or moves the keys to a search box). ok false: no mouse there → arrow keys below.
+  const click = async () => {
+    if (!b.dataset.x) return false;
+    try { const j = await (await api('api/click', { tmux: c.id, x: +b.dataset.x, y: +b.dataset.y })).json(); await nap(350); return !!j.ok; } catch { return false; }
+  };
+  try {
+    let p = await look(); if (!p) return;
+    if (b.dataset.find) { await click(); return; }
+    if (b.dataset.sub !== undefined) {
+      // A tab inside a tab: the click takes the keys to that row; left / right then move along it. (Never with a
+      // live list cursor on screen: there the same keys could change a value.)
+      const want = b.textContent, at = (q) => Object.values(q.subs).find((s) => s.names.includes(want));
+      if (!(await click())) return;
+      p = await look(); const s = p && at(p);
+      if (!s || p.focus) return;
+      const n = s.names.indexOf(want) - s.cur;
+      if (n) await key((n < 0 ? LT : RT).repeat(Math.abs(n)));
+      return;
+    }
+    if (b.dataset.tab !== undefined) {
+      const want = b.textContent;
+      if (!p.tabs || !p.tabs.names.includes(want)) return;
+      if (await click()) { p = await look(); if (!p || !p.tabs || p.tabs.names[p.tabs.cur] === want) return; }
+      if (!p.canTab && p.focus && p.curK > 0) await key(UP.repeat(p.curK));
+      for (let i = 0; i < 5; i++) { p = await look(); if (!p || !p.tabs || p.canTab) break; await key(UP); }
+      if (!p || !p.tabs || !p.canTab) return;
+      const n = p.tabs.names.indexOf(want) - p.tabs.cur;
+      if (n) await key((n < 0 ? LT : RT).repeat(Math.abs(n)));
+    } else if (b.dataset.more) {
+      for (let i = 0; i < 4 && p && !p.focus; i++) { await key(DN); p = await look(); }
+      if (p) await key((+b.dataset.row < 0 ? UP : DN).repeat(Math.max(1, Math.abs(+b.dataset.row))));
+    } else {
+      const sq = (x) => x.replace(/\s+/g, ''), want = sq(b.textContent), find = (q) => { for (let k = 0; k < 80; k++) { const x = q.text(k); if (!x) return -1; if (sq(x) === want) return k; } return -1; };
+      // First a click on the row itself: the cursor goes straight there. Enter only once the screen shows it there.
+      if (await click()) { p = await look(); if (!p) return; if (p.focus && find(p) >= 0 && find(p) === p.curK) { await key('\r'); return; } }
+      for (let i = 0; i < 4 && p && !p.focus; i++) { await key(DN); p = await look(); }
+      if (!p || !p.focus) return;
+      // Walk the cursor to the row: one jump by the number of rows between, then single steps (rows that cannot be
+      // chosen are skipped by the terminal, so the jump may overshoot). One press selects: Enter goes only once the
+      // screen shows the cursor on that very row; a row the cursor never reaches (a heading) gets no key at all.
+      let stuck = 0, was = -1;
+      for (let i = 0; i < 30 && p && p.focus; i++) {
+        const k = find(p); if (k < 0) return;
+        if (k === p.curK) { await key('\r'); return; }
+        if (p.ci === was && ++stuck >= 2) return;
+        if (p.ci !== was) stuck = 0;
+        was = p.ci;
+        const n = k - p.curK;
+        await key((n < 0 ? UP : DN).repeat(i ? 1 : Math.abs(n)));
+        p = await look();
+      }
+    }
+  } finally { scrBusy = false; if (chat === c) { c.sig = ''; loadChat(); } }
+}
 function md(s) {
   return s.split('```').map((p, i) => (i % 2 ? `<pre>${esc(p.replace(/^[\w+-]*\n/, ''))}</pre>` : mdBlocks(p.trim()))).join('');
 }
-const readChat = (c) => getJSON('api/chat?tmux=' + encodeURIComponent(c.id) + (c.limit > 150 ? '&limit=' + c.limit : ''));
+// scr=1 (for a while after a /command): also send the screen itself, for a card in the chat.
+// scr=1 (after a /command was sent from here): a menu that /command opened (/model …) also comes as a screen, for the popup.
+const readChat = (c) => getJSON('api/chat?tmux=' + encodeURIComponent(c.id) + (c.limit > 150 ? '&limit=' + c.limit : '') + (c.slashAt ? '&scr=1' : ''));
 // Older bubbles: scrolling to the top of the chat asks for 300 more (up to 2000; the server reads further back in the
 // transcript), keeping the view where it was.
 $('#chat-log').addEventListener('scroll', () => {
@@ -563,24 +801,86 @@ async function loadChat() {
   // terminal is blocked are held and sent, in order, once that screen closes.
   c.blocked = !!r.blocked; c.overlay = !!(r.blocked || r.prompt);
   c.box = r.box || '';   // leftover text in the terminal input box — our message would be appended, so hold
+  // Mirror: what the terminal's own input box holds (↑ for an earlier message, a completion) shows in the chat box
+  // while that is empty or still shows what was mirrored before. Not right after sending: our own text passes
+  // through that box on its way in.
+  {
+    const ta = $('#chat-text'), mine = c.queue.some((q) => !q.cmd) || Date.now() - (c.sentAt || 0) < 2500;
+    if (!mine && !att.length && (ta.value === '' || ta.value === c.mirror) && ta.value !== c.box) {
+      ta.value = c.box; c.mirror = c.box;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    } else if (ta.value !== c.mirror && !c.box) c.mirror = '';
+  }
   const now = Date.now();
   // Claude Code's own queue (r.waiting) is the real one: drop our copies once they appear there or in the transcript.
   const wait = r.waiting || [];
-  c.queue = c.queue.filter((q) => q.hold || !(r.items.some((x) => x.role === 'u' && x.ts && Date.parse(x.ts) >= q.at - 2000)
+  // A /command is written to the transcript only once it is over (/compact: a minute later), and some never are (/usage).
+  // Its bubble stays until the record is there, or until nothing has been running or open for a few seconds.
+  const cmdOn = working || !!r.live?.status || !!r.screen || !!r.blocked;
+  c.queue = c.queue.filter((q) => {
+    if (!q.cmd) return true;
+    if (cmdOn) q.on = now;
+    return now - (q.on || q.at) < 8000 && !r.items.some((x) => x.role === 'u' && x.text?.startsWith('/') && x.ts && Date.parse(x.ts) >= q.at - 2000);
+  });
+  c.queue = c.queue.filter((q) => q.hold || q.cmd || !(r.items.some((x) => x.role === 'u' && x.ts && Date.parse(x.ts) >= q.at - 2000)
     || wait.some((w) => w.ts && Date.parse(w.ts) >= q.at - 2000)));
-  if (!working && !data?.demo) for (const q of c.queue) if (!q.hold && now - q.at > 20000) q.lost = true;   // idle, yet 20 s and not there
+  if (!working && !data?.demo) for (const q of c.queue) if (!q.hold && !q.cmd && now - q.at > 20000) q.lost = true;   // idle, yet 20 s and not there
   if (!r.blocked && !r.prompt && !c.box && now - c.okSince >= 1500 && !c.flushing && c.queue.some((q) => q.hold)) flushQueue(c);   // not in a brief gap
-  const sig = [r.items.length, last?.id, last?.ok, working, a?.tool, wait.length, wait[wait.length - 1]?.ts, c.queue.map((q) => q.at + (q.hold ? 'h' : q.lost ? 'l' : '')).join(), !!c.box, lang, JSON.stringify(r.prompt), c.stuck, c.peek].join('|');
+  const sig = [r.items.length, last?.id, last?.ok, last?.kind === 'out' ? last.text.length + (last.run ? 'r' : '') : '', !!r.screen, !!(c.slashAt), working, a?.tool, wait.length, wait[wait.length - 1]?.ts, c.queue.map((q) => q.at + (q.hold ? 'h' : q.lost ? 'l' : '')).join(), !!c.box, lang, JSON.stringify(r.prompt), c.stuck, c.peek].join('|');
   c.full = r.more ?? r.items.length >= c.limit;   // there may be older ones to load
-  if (sig === c.sig) return;
+  // The turn in progress, read from the screen (r.live: the words being written, the tool call now running, the
+  // spinner line): filled into the last bubble in place on every poll, so writing shows without a redraw.
+  // The screen card (r.screen: a /command's screen, a settings or usage screen, a full-screen program): filled in place.
+  // (A popup over the chat, as the terminal draws it: nothing is rebuilt as bubbles. Esc or the popup's ✕ closes the screen.)
+  const scrSet = () => {
+    const box = $('#chat-scr'), on = !!(r.screen && r.screen.length) && !c.usage;
+    // The /command's screens are over once the input box is back (or ten minutes on): later menus are questions again.
+    if (c.slashAt && ((!on && Date.now() - c.slashAt > 4000) || Date.now() - c.slashAt > 600000)) c.slashAt = 0;
+    if (box.hidden === on) { box.hidden = !on; if (on) box.querySelector('.scr-h button').title = t('close'); }
+    c.scrOn = on;
+    if (!on) return;
+    const el = box.querySelector('.scr-main'), key = r.screen.join('\n');
+    if (el._h === key) return;
+    const top = el.querySelector('.scr-body')?.scrollTop || 0, v = scrHtml(r.screen);
+    el._h = key; el.innerHTML = v.html; box.querySelector('.scr-h span').textContent = v.title || t('scr_title');
+    const xb = box.querySelector('.scr-h button'); box.classList.toggle('back', !!v.back); xb.textContent = v.back ? '‹ ' + t('scr_back') : '✕'; xb.title = v.back ? t('scr_back') : t('close');
+    const nb = el.querySelector('.scr-body'); if (nb) nb.scrollTop = top;
+  };
+  scrSet();
+  const liveSet = () => {
+    const b = $('#chat-log .msg.typing'); if (!b) return;
+    const lv = r.live || {}, tx = b.querySelector('.live-text');
+    const set = (sel, h) => { const el = b.querySelector(sel); if (el._h !== h) { el._h = h; el.innerHTML = h; } el.hidden = !h; };
+    if (tx.textContent !== (lv.text || '')) tx.textContent = lv.text || '';
+    tx.hidden = !lv.text;
+    // The tool call now running: what it is, the command, and the last lines it has printed.
+    const ru = lv.run;
+    set('.live-run', ru ? `<div class="lr-t">${esc(ru.title)}</div>${ru.cmd ? `<pre class="lr-c">${esc(ru.cmd)}</pre>` : ''}${ru.out ? `<pre class="lr-o">${esc(ru.out)}</pre>` : ''}` : '');
+    // Its to-do list (shown under the spinner on screen): done / all, then one line each.
+    const tk = lv.tasks || [], all = tk.filter((x) => x.d >= 0).length, done = tk.filter((x) => x.d === 1).length;
+    set('.live-tasks', tk.length ? (all ? `<li class="lt-n">${esc(t('lv_tasks', { done, all }))}</li>` : '') +
+      tk.map((x) => `<li class="${['lt-note', 'lt-open', 'lt-done', 'lt-now'][x.d + 1]}">${x.d < 0 ? '' : '<i></i>'}${esc(x.t)}</li>`).join('') : '');
+    const lab = lv.status || toolText(a?.tool) || t('st_working'), el = b.querySelector('.live-lab');
+    if (el.textContent !== lab) el.textContent = lab;
+    b.classList.toggle('live', !!(lv.text || ru || tk.length));
+    // The card above already shows the call that is running: its one-line row would say it twice.
+    const pv = b.previousElementSibling; if (pv && pv.classList.contains('tl') && pv.classList.contains('run')) pv.hidden = !!ru;
+  };
+  // While it works, look twice as often: 1.5 s is too coarse for text that is being written.
+  if (working && !c.fastT) c.fastT = setTimeout(() => { c.fastT = 0; if (chat === c) loadChat(); }, 700);
+  if (sig === c.sig) { liveSet(); return; }
   c.sig = sig;
   const log = $('#chat-log');
   const stick = logPinned || log.scrollHeight - log.scrollTop - log.clientHeight < 80;
   const lw = log.clientWidth, wasTop = log.scrollTop;
   const av = `<img class="av" src="${c.avatar}" alt="">`;
-  const toolRow = (x) => `<div class="tl ${x.ok === true ? 'ok' : x.ok === false ? 'err' : 'run'}">⚙ ${esc(x.text)}</div>`;
+  // A tool call: the tool's name as a small tag, then what it did ("Bash: run the tests" → [Bash] run the tests).
+  const toolRow = (x) => { const m = /^([A-Za-z][\w.-]{0,30}):\s+(.*)$/s.exec(x.text || '');
+    return `<div class="tl ${x.ok === true ? 'ok' : x.ok === false ? 'err' : 'run'}">${m ? `<b>${esc(m[1])}</b><span>${esc(m[2])}</span>` : `<span>${esc(x.text)}</span>`}</div>`; };
   const open = new Set([...log.querySelectorAll('details.tg[open]')].map((el) => el.dataset.id));   // keep expanded groups open
   if (data?.demo && r.items.length) c.queue = c.queue.filter((q) => !r.items.some((x) => x.role === 'u' && x.text === q.text));
+  // A shell or a full-screen program has no transcript to confirm a message: it is done once the screen shows it, or after a moment.
+  if (r.source === 'shell' || r.source === 'screen') c.queue = c.queue.filter((q) => q.hold || (Date.now() - q.at < 6000 && !r.items.some((x) => x.role === 'u' && x.text === q.text.trim())));
   let html = r.items.map((x, i) => {
     if (x.kind === 'tool') {
       // A run of tool calls folds into one group (up to 3 stay as they are).
@@ -591,6 +891,9 @@ async function loadChat() {
       const bad = run.filter((y) => y.ok === false).length;
       return `<details class="tg" data-id="${esc(x.id)}"${open.has(x.id) ? ' open' : ''}><summary>⚙ ${esc(t('toolsN', { n: run.length }))}${bad ? ` · ✕ ${bad}` : ''} · ${esc(run[run.length - 1].text)}</summary>${run.map(toolRow).join('')}</details>`;
     }
+    // A shell: the command you ran, and what it printed (colours kept).
+    if (x.kind === 'cmd') return `<div class="msg u"><div class="bub2 cmd">${x.ps ? `<div class="ps">${esc(x.ps)}</div>` : ''}<pre>${esc(x.text)}</pre></div></div>`;
+    if (x.kind === 'out') return `<div class="msg a">${av}<div class="bub2 out"><pre${x.wrap ? ' style="white-space:pre-wrap;overflow-wrap:anywhere"' : ''}>${x.none ? esc(t('cmdNone')) : ansi(x.text)}</pre>${x.run ? '<span class="dots"><i></i><i></i><i></i></span>' : ''}</div></div>`;
     const tm = `<span class="tm">${hhmm(x.ts)}</span>`;
     if (x.role === 's') return `<div class="note${x.err ? ' err' : ''}">${mdInline(x.text)}${tm}</div>`;   // reminders, notices, errors
     // Images (sent by Claude or pasted by you): small in the bubble, tap to enlarge
@@ -605,18 +908,21 @@ async function loadChat() {
   html += wait.map((w) => `<div class="msg u pending"><div class="bub2">${md(w.text)}<span class="qs">${esc(t('qWait'))}</span></div></div>`).join('');
   // A message with pasted images shows the local thumbnails until the real transcript bubble takes over.
   const qImgs = (q) => (q.imgs?.length ? `<div class="cimgs">${q.imgs.map((u) => `<img class="cimg" src="${esc(u)}" alt=""${imgKeep(u, lw)}>`).join('')}</div>` : '');
-  html += c.queue.map((q, i) => `<div class="msg u pending${q.lost ? ' lost' : ''}"><div class="bub2">${qImgs(q)}${q.show !== undefined ? (q.show ? md(q.show) : '') : md(q.text)}<span class="qs">${esc(t(q.hold ? (c.box && !c.blocked ? 'qBox' : 'qHold') : q.lost ? 'qLost' : 'qWait'))}` +
+  html += c.queue.map((q, i) => q.cmd && wait.some((w) => w.text.trim() === q.text.trim()) ? '' : `<div class="msg u pending${q.lost ? ' lost' : ''}"><div class="bub2">${qImgs(q)}${q.show !== undefined ? (q.show ? md(q.show) : '') : md(q.text)}<span class="qs">${esc(t(q.hold ? (c.box && !c.blocked ? 'qBox' : 'qHold') : q.lost ? 'qLost' : q.cmd ? 'qRun' : 'qWait'))}` +
     `${q.hold ? `<button type="button" data-q="re" data-i="${i}" title="${esc(t('qGo'))}" aria-label="${esc(t('qGo'))}">↑</button>` : ''}` +
     `${q.lost ? `<button type="button" data-q="re" data-i="${i}">↻</button>` : ''}${q.hold || q.lost ? `<button type="button" data-q="x" data-i="${i}">✕</button>` : ''}</span></div></div>`).join('');
-  if (working) html += `<div class="msg a typing">${av}<div class="bub2"><span class="dots"><i></i><i></i><i></i></span>${esc(toolText(a.tool) || t('st_working'))}</div></div>`;
+  if (working) html += `<div class="msg a typing">${av}<div class="bub2"><div class="live-text" hidden></div><div class="live-run" hidden></div><ul class="live-tasks" hidden></ul><div class="live-st"><span class="dots"><i></i><i></i><i></i></span><span class="live-lab"></span></div></div></div>`;
   log.innerHTML = html || `<div class="chat-empty">${esc(t('noChat'))}</div>`;
+  liveSet();
   logWatch();
   if (stick) log.scrollTop = log.scrollHeight;
   else if (!c.older && log.scrollTop !== wasTop) log.scrollTop = wasTop;   // new bubbles go below: the reader stays put
-  renderPrompt(r.prompt);
+  renderPrompt(c.scrOn ? null : r.prompt);   // a menu shown in the screen popup is not asked a second time in yellow
   const pb = $('#chat-prompt');
-  pb.classList.toggle('stuck', !!(c.stuck && !c.peek && !r.prompt));
-  if (c.stuck && !c.peek && !r.prompt) {
+  // The red "another screen is open" banner is no longer shown: the screen popup shows that screen itself.
+  const banner = false;
+  pb.classList.toggle('stuck', banner);
+  if (banner) {
     pb.innerHTML = `<b>${esc(t('blocked'))}</b><div class="opts"><button type="button" data-peek="show">${esc(t('peekShow'))}</button><button type="button" data-peek="esc">${esc(t('peekEsc'))}</button></div>`;
     pb.hidden = false;
   }
@@ -1154,7 +1460,9 @@ async function paneMouse() {
 async function chatSpecial(what) {
   if (!chat) return;
   if (what === '@usage') {
-    if (chat.mode === 'talk' && (chat.kind === 'claude' || chat.kind === 'agy')) { usageOpen(); return; }   // bars in the chat view (usage sheet)
+    // Claude Code: /usage goes to the terminal and its screen comes up in the screen popup, like any /command.
+    if (chat.mode === 'talk' && chat.kind === 'claude') { chat.slashAt = Date.now(); sendText('/usage'); setTimeout(loadChat, 500); setTimeout(loadChat, 1300); return; }
+    if (chat.mode === 'talk' && chat.kind === 'agy') { usageOpen(); return; }   // bars in the chat view (usage sheet)
     chatSend({ type: 'input', data: '/usage' }); setTimeout(() => chatSend({ type: 'input', data: '\r' }), 120); chatMode('term'); return;
   }
   const mouse = await paneMouse();
@@ -1176,8 +1484,11 @@ $('#chat-keys').addEventListener('click', (e) => {
   b.classList.add('pressed'); setTimeout(() => b.classList.remove('pressed'), 160);
   const [label, seq] = KEYS[+b.dataset.k];
   // In the bubble view, text keys (newline, send, delete, cursor) act on the input box while it has text.
-  if (chat?.mode === 'talk' && boxKey(label)) return;
+  // (Not while the box only mirrors the terminal's input: then ↑ / ↓ keep walking the agent's own history.)
+  const mirrored = !!chat?.mirror && $('#chat-text').value === chat.mirror;
+  if (chat?.mode === 'talk' && !mirrored && boxKey(label)) return;
   if (seq.startsWith('@')) chatSpecial(seq); else chatSend({ type: 'input', data: seq });
+  if (chat?.mode === 'talk') setTimeout(loadChat, 350);   // see what the key did to the terminal's input box
 });
 // Key bar → input box. Returns true when handled (not sent to the terminal).
 function boxKey(label) {
@@ -1294,10 +1605,26 @@ function chatSubmit() {
   const ta = $('#chat-text'), text = ta.value, c = chat;
   ta.value = ''; ta.style.height = '';
   if (!c) return;
+  // The box showed the terminal's own input (loadChat "Mirror"). Unchanged: it is already typed there, Enter sends
+  // it. Changed or wiped: the terminal's copy is cleared first (Ctrl+U, once a line), then the new text goes in.
+  if (c.mode === 'talk' && c.mirror && c.box) {
+    const was = c.mirror; c.mirror = ''; c.box = ''; c.sentAt = Date.now();
+    if (text === was) { c.queue.push({ text, at: Date.now(), hold: false }); chatSend({ type: 'input', data: '\r' }); c.sig = ''; logPinned = true; loadChat(); return; }
+    chatSend({ type: 'input', data: '\x15'.repeat(was.split('\n').length + 1) });
+    if (!text) return;
+    setTimeout(() => { if (chat !== c) return; c.sentAt = Date.now(); c.queue.push({ text, at: Date.now(), hold: false }); sendText(text); c.sig = ''; logPinned = true; loadChat(); }, 400);
+    return;
+  }
+  c.sentAt = Date.now();
   if (!text) { chatSend({ type: 'input', data: '\r' }); return; }
   { const gq = gadgetAsked(text); if (gq) { if (gq === 'off') gadgetDetach(); else gadgetAttach(gq); return; } }   // "bring the 3D viewer": for the page, not for the agent          // empty box: just Enter
   if (c.mode !== 'talk') { sendText(text); return; }
-  if (/^\/\S/.test(text)) { sendText(text); chatMode('term'); return; }   // a /command's screen never reaches the transcript → show the terminal
+  // A /command: while its screen is up (/usage, /help, a settings screen) the chat shows that screen in place of the
+  // input box's usual surroundings, and it goes when the screen closes; what it prints comes back as a bubble.
+  // "/usage" typed in the chat opens the same usage sheet as the battery key (nothing is sent to the terminal).
+  if (/^\/usage\s*$/.test(text) && c.kind === 'agy') { usageOpen(); return; }
+  if (/^\/\S/.test(text) && c.kind !== 'shell') { c.slashAt = Date.now(); c.queue.push({ text, at: Date.now(), cmd: true }); sendText(text); c.sig = ''; logPinned = true; loadChat(); setTimeout(loadChat, 400); setTimeout(loadChat, 1100); return; }
+  c.slashAt = 0;
   // Text goes in through a tmux buffer (never truncated), Enter separately. Held while another screen owns the input.
   const hold = c.blocked || !!c.box || c.queue.some((q) => q.hold);
   c.queue.push({ text, at: Date.now(), hold });
@@ -1319,12 +1646,27 @@ function chatSubmit() {
 //     普通のメッセージと同じく tmux に貼り付ける（Claude Code は貼られた画像パスを添付する）。システムのクリップボードは
 //     ブラウザの貼り付けイベントで読むだけで、書き込まず Ctrl+V も送らない。アップロードに失敗したら文とチップは残し、短いエラーを出す。
 const ATT_MAX = 4, ATT_BYTES = 10 * 1024 * 1024, ATT_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+// Videos (mp4, mov, webm; 200 MB at most) go up as they are, in one streamed request with a progress count
+// (POST /api/upload-video); their path is pasted like an image's, and the agent cuts frames from the file itself.
+const VID_BYTES = 200 * 1024 * 1024, VID_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'];
+const isVid = (f) => VID_TYPES.includes(f.type);
+function vidUp(file, onPct) {
+  return new Promise((ok, no) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', 'api/upload-video');
+    x.setRequestHeader('Content-Type', file.type);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onPct(Math.round(100 * e.loaded / e.total)); };
+    x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch { /* not JSON */ } if (x.status === 200 && j.path) ok(j.path); else no(new Error(j.code || 'fail')); };
+    x.onerror = x.onabort = x.ontimeout = () => no(new Error('fail'));
+    x.send(file);
+  });
+}
 let att = [];   // [{file, url}] waiting chips
 function attDraw(note) {
   const row = $('#chat-att'), err = row.dataset.err || '';
   row.hidden = !att.length && !err && !note;
   row.classList.toggle('err-only', !att.length);
-  row.innerHTML = att.map((a, i) => `<span class="att"><img src="${esc(a.url)}" alt=""><button type="button" data-att="${i}" aria-label="${esc(t('attDel'))}" title="${esc(t('attDel'))}">✕</button></span>`).join('') +
+  row.innerHTML = att.map((a, i) => `<span class="att${a.vid ? ' vid' : ''}">${a.vid ? `<video src="${esc(a.url)}#t=0.1" muted playsinline preload="metadata"></video>` : `<img src="${esc(a.url)}" alt="">`}<button type="button" data-att="${i}" aria-label="${esc(t('attDel'))}" title="${esc(t('attDel'))}">✕</button></span>`).join('') +
     (note ? `<span class="att-up">${esc(note)}</span>` : err ? `<span class="att-err" role="alert">${esc(err)}</span>` : '');
 }
 function attErr(msg) {
@@ -1335,10 +1677,10 @@ function attAdd(files) {
   if (!chat || chat.mode !== 'talk' || attSend.busy) return;
   let err = '';
   for (const f of files) {
-    if (!ATT_TYPES.includes(f.type)) { err = t('attType'); continue; }
-    if (f.size > ATT_BYTES) { err = t('attBig'); continue; }
+    if (!ATT_TYPES.includes(f.type) && !isVid(f)) { err = t('attType'); continue; }
+    if (f.size > (isVid(f) ? VID_BYTES : ATT_BYTES)) { err = t(isVid(f) ? 'attVidBig' : 'attBig'); continue; }
     if (att.length >= ATT_MAX) { err = t('attMax', { n: ATT_MAX }); break; }
-    att.push({ file: f, url: URL.createObjectURL(f) });
+    att.push({ file: f, url: URL.createObjectURL(f), vid: isVid(f) });
   }
   attErr(err);
 }
@@ -1354,6 +1696,7 @@ async function attSend(c) {
   const paths = [];
   try {
     for (const a of items) {
+      if (a.vid) { paths.push(await vidUp(a.file, (p) => { if (attSend.busy) attDraw(t('attUp') + ' ' + p + '%'); })); continue; }
       const r = await api('api/upload', { name: a.file.name || 'image', type: a.file.type, data: await fileB64(a.file) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.path) throw new Error(j.code || 'fail');
@@ -1361,7 +1704,7 @@ async function attSend(c) {
     }
   } catch (e) {
     attSend.busy = false; row.classList.remove('busy');
-    if (chat === c) attErr(t(e.message === 'big' ? 'attBig' : e.message === 'type' ? 'attType' : 'attFail'));   // draft stays
+    if (chat === c) attErr(t(e.message === 'big' ? (items.some((a) => a.vid) ? 'attVidBig' : 'attBig') : e.message === 'type' ? 'attType' : 'attFail'));   // draft stays
     return;
   }
   attSend.busy = false; row.classList.remove('busy');
@@ -1371,7 +1714,7 @@ async function attSend(c) {
   att = []; attErr('');
   const msg = [text.replace(/\s+$/, ''), ...paths.map((p) => p.replace(/ /g, '\\ '))].filter(Boolean).join(' ');
   const hold = c.blocked || !!c.box || c.queue.some((q) => q.hold);
-  c.queue.push({ text: msg, show: text.trim(), imgs: items.map((a) => a.url), at: Date.now(), hold });
+  c.queue.push({ text: msg, show: text.trim(), imgs: items.filter((a) => !a.vid).map((a) => a.url), at: Date.now(), hold });
   if (!hold) sendText(msg);
   c.sig = ''; logPinned = true; loadChat(); $('#chat-log').scrollTop = 1e9;
 }
@@ -1424,19 +1767,43 @@ const softUp = () => {
   return kbState === 'shown' || (!!vv && fullH > 0 && Math.min(innerHeight, vv.height) < fullH - 100)
     || (vkOn() && navigator.virtualKeyboard.boundingRect.height > 0);
 };
-const softReturn = () => matchMedia('(pointer: coarse)').matches && ((IS_TOUCH && innerWidth < 768) || softUp() || Date.now() - hwTypedAt > HW_TRUST);
+// A real keyboard joined to a phone (reported 2026-12-15): the on-screen keyboard then stays down, so the window
+// is not shrunk, and the keys carry codes. Both together mean Enter sends and Shift+Enter makes a new line, as on a
+// desktop. A phone whose window height cannot be measured keeps Return = new line.
+const softReturn = () => matchMedia('(pointer: coarse)').matches && (softUp() || Date.now() - hwTypedAt > HW_TRUST
+  || (IS_TOUCH && innerWidth < 768 && !(window.visualViewport && fullH > 0)));
 const RAW = { ArrowUp: '\x1b[A', ArrowDown: '\x1b[B', ArrowLeft: '\x1b[D', ArrowRight: '\x1b[C', Escape: '\x1b', Backspace: '\x7f' };
 $('#chat-text').addEventListener('keydown', (e) => {
   if (e.isComposing || e.keyCode === 229) return;          // never interfere while an IME is composing
   // On-screen keyboard: Return makes a new line (the paw button sends), as in the Claude apps. A real keyboard keeps
   // Enter = send, Shift+Enter = new line.
   if (e.key === 'Enter' && !e.shiftKey) { if (!(e.ctrlKey || e.metaKey) && softReturn()) return; e.preventDefault(); chatSubmit(); return; }
+  // While the box only mirrors the terminal's input (an earlier message called up with ↑), ↑ / ↓ keep walking the
+  // agent's history there: ↓ past the newest one empties the box again. Once you edit the text, they move the caret.
+  if (chat?.mirror && e.target.value === chat.mirror && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+    e.preventDefault(); chatSend({ type: 'input', data: RAW[e.key] }); setTimeout(loadChat, 350); return;
+  }
   if (e.target.value !== '') return;
   if (e.key === 'Backspace' && att.length && !attSend.busy) { e.preventDefault(); URL.revokeObjectURL(att.pop().url); attDraw(); return; }   // empty box: ⌫ drops the last chip
   let seq = RAW[e.key];
   if (e.key === 'Tab') seq = e.shiftKey ? '\x1b[Z' : '\t';
   if (e.ctrlKey && e.key.length === 1 && /[a-z]/i.test(e.key)) seq = String.fromCharCode(e.key.toLowerCase().charCodeAt(0) - 96);
-  if (seq) { e.preventDefault(); chatSend({ type: 'input', data: seq }); }
+  if (seq) { e.preventDefault(); chatSend({ type: 'input', data: seq }); if (e.key === 'ArrowUp' || e.key === 'ArrowDown') setTimeout(loadChat, 350); }
+});
+// While the screen popup is up and the box is empty, the keyboard drives that screen: arrows, Tab, Esc, Space.
+// (Enter on an empty box already goes to the terminal.) Capture phase, so the box's own key handling does not see them.
+$('#chat-text').addEventListener('keydown', (e) => {
+  if (!chat || $('#chat-scr').hidden || e.target.value || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+  const seq = { ArrowUp: '\x1b[A', ArrowDown: '\x1b[B', ArrowRight: '\x1b[C', ArrowLeft: '\x1b[D', Escape: '\x1b', Tab: e.shiftKey ? '\x1b[Z' : '\t', ' ': ' ' }[e.key];
+  if (!seq) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  chatSend({ type: 'input', data: seq }); setTimeout(loadChat, 250);
+}, true);
+$('#chat-scr .scr-h button').addEventListener('click', () => { if (!chat) return; chatSend({ type: 'input', data: '\x1b' }); setTimeout(loadChat, 350); });
+// A tab or a row of the popup: the arrow keys that get there (a row: then Enter).
+$('#chat-scr .scr-main').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b || !chat) return;
+  scrGo(chat, b);
 });
 $('#chat-text').addEventListener('input', (e) => { e.target.style.height = ''; e.target.style.height = Math.min(120, e.target.scrollHeight) + 'px'; });
 

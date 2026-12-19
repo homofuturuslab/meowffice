@@ -123,7 +123,7 @@ class Collector:
             pass
 
     def _pane_changed_at(self, name: str, text: str) -> float:
-        h = hashlib.md5(text.encode()).hexdigest()
+        h = hashlib.md5(text.encode(), usedforsecurity=False).hexdigest()
         old = self.pane_hash.get(name)
         now = time.time()
         if not old or old[0] != h:
@@ -227,7 +227,9 @@ class Collector:
         elif kind != "shell" and info["state"] == "idle":
             pc = menus.parse_chat(lines, kind == "agy", raw)
             if pc:
-                dec = {"key": "c-" + menus.sig(name, pc["question"]), "kind": "chat", "question": pc["question"][-400:]}
+                # The bubble says the reply's closing sentence, as the chat shows it; the screen's own lines are cut at the pane width.
+                line = last_sentence(self._reply(name, kind, info.get("transcript"), info.get("since") or 0)[0])
+                dec = {"key": "c-" + menus.sig(name, pc["question"]), "kind": "chat", "question": pc["question"][-400:], "line": line}
         if dec and dec["key"] not in self.ledger:
             info["decision"] = dec
         elif not dec and info["state"] == "idle" and kind in ("claude", "agy"):
@@ -246,12 +248,13 @@ class Collector:
     # JA: 手が空いたエージェントの上のセリフ吹き出し: 最新の返答の結びの一文と、吹き出しを閉じるかチャットを開いたときに画面が
     #     /api/dismiss に送るキー。閉じた記録はサーバーにあるので、スマホで閉じればデスクトップでも消える。Claude Code は会話記録、
     #     agy は会話 DB から読む（遅いので手が空くたびに 1 回だけ）。
-    def _said(self, name: str, kind: str, tr: dict | None, since: float) -> dict | None:
+    def _reply(self, name: str, kind: str, tr: dict | None, since: float) -> tuple:
+        """The newest reply of an idle agent: (text, stamp, time written)."""
         text = stamp = ""
         when = since
         if kind == "claude":
             if not tr or tr.get("lastRole") != "assistant":
-                return None
+                return "", "", when
             text, stamp = tr.get("fullText") or "", tr.get("lastTs") or ""
             try:
                 when = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() if stamp else (tr.get("mtime") or since)
@@ -270,6 +273,10 @@ class Collector:
                     text = ""
                 hit = self._agy_said[name] = (since, text, stamp)
             _, text, stamp = hit
+        return text, stamp, when
+
+    def _said(self, name: str, kind: str, tr: dict | None, since: float) -> dict | None:
+        text, stamp, when = self._reply(name, kind, tr, since)
         if not text or when <= self.said_base:
             return None
         line = last_sentence(text)

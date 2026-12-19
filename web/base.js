@@ -19,6 +19,9 @@ const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k)
 // Chat-only page: a desktop chat window (chatwin.js) loads this page with ?chatonly=<tmux id>. No office, no city.
 const CHAT_ONLY = new URLSearchParams(location.search).get('chatonly') || '';
 if (CHAT_ONLY) window.NyanCity = null;
+// A traveller's chat (annex.js): this page loaded from /annex/<id>/ — its api/… requests go through this server's relay.
+const ANNEX = (/^\/annex\/([a-z0-9_-]+)\//.exec(location.pathname) || [])[1] || '';
+if (ANNEX) window.NyanCity = null;
 
 
 const night = () => { const h = new Date().getHours(); return h >= 19 || h < 7; };

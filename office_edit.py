@@ -678,6 +678,29 @@ def web_apply(d: dict, body: dict, known_sessions=None) -> dict:
         bot_remove(d, {"id": a.get("id")})
         return {"ok": True}
 
+    if op == "trip_set":                           # Settings → Travellers: see other offices' agents / show mine to them
+        t = d.get("trip") if isinstance(d.get("trip"), dict) else {}
+        for k in ("see", "share"):
+            if k in a:
+                if not isinstance(a[k], bool):
+                    raise EditError(f"{k} must be true or false")
+                t[k] = a[k]
+        d["trip"] = t
+        made = None
+        if t.get("see") is not False:              # the travellers' room: made once, then the user may move or rename it
+            rid = str(t.get("room") or d.get("trip_room") or "trip")
+            if rid not in _room_ids(d):
+                _materialise(d)
+                room_set(d, {"id": rid, "theme": "dev", "name": {"en": "Travellers' office", "ko": "출장자 사무실", "ja": "出張者オフィス"}})
+                fl = _floors(d)
+                up = [f for f in fl if f.get("basement") is not True]
+                fid = _new_id("floor-", {f.get("id") for f in fl})
+                floor_set(d, {"id": fid, "rooms": [rid], "index": max(0, len(up) - 1)})   # just above the lowest floor
+                _drop_empty(d)
+                _renumber(d)
+                made = rid
+        return {"ok": True, "trip": t, "room": made}
+
     if op == "ui_theme_set":
         t = ui_theme_value(a)
         d["ui_theme"] = t

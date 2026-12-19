@@ -350,7 +350,7 @@ function talkOf(a) {
   if (nd === 'ask') {
     const q = (decOf(a) || [])[0];
     if (!q) return null;
-    const line = String(q.question || '').split('\n').map((x) => x.trim()).filter(Boolean).pop() || '';
+    const line = q.line || String(q.question || '').split('\n').map((x) => x.trim()).filter(Boolean).pop() || '';
     return { kind: 'ask', key: q.key, text: line, options: q.options || [] };
   }
   if (nd === 'report') return { kind: 'rep', key: a.said.key, text: a.said.text };
@@ -511,7 +511,7 @@ function makeGadgetCell(g) {
 function gadgetPick(id, e) {
   const g = gadgetOf(id);
   if (!g || !data || typeof openMenu !== 'function') return;
-  const room = gadgetRoom(g, data), up = data.agents.filter((a) => a.state !== 'sleep' && !a.hidden);
+  const room = gadgetRoom(g, data), up = data.agents.filter((a) => a.state !== 'sleep' && !a.hidden && !a.ax);
   const list = [...up.filter((a) => a.room === room), ...up.filter((a) => a.room !== room)];
   if (!list.length) { toast(t('gd_none')); return; }
   const r = e.currentTarget.getBoundingClientRect();
@@ -1036,6 +1036,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !chat) {
 // Tapping a cat opens its chat popup; a sleeping cat has no session, so it opens the info sheet.
 function pick(id) {
   const a = data?.agents.find((x) => x.id === id);
+  if (a?.ax && !deskChat()) { const L = typeof a.ax.label === 'object' ? tx(a.ax.label) : a.ax.label; annexChatOpen(a.ax.id, a.ax.tmux, L || a.ax.id, a.name); return; }   // a traveller: full-screen chat through the relay
   if (!a || a.state === 'sleep') openAgent(id);
   else if (deskChat()) openChatWin(a);   // desktop: one floating window per cat (chatwin.js)
   else openChat(a);
@@ -1234,6 +1235,15 @@ $('#away-ok').addEventListener('click', () => {      // mark everything up to no
 //     「オフィスの配置（すべての端末）」: 隠した社員、フロアや部屋はオフィスで直接配置するという案内。倍率を変えると部屋を作り直し、
 //     文字の形・大きさは <html> のクラスを替えるだけ（style.css）。スマホには街の背景の選択がない（オフィスが街を覆うので静止のまま）。
 let applyMsg = null;   // {text}: the shared look could not be saved (shown in Settings until it closes)
+// Settings → Travellers (annex.py): see the agents of your other offices here / show this office's agents there.
+// Saved in office.json "trip" (op trip_set), so every device of this office shows the same choice.
+function tripBox() {
+  const tr = data.trip, nm = (o) => (typeof o.name === 'object' ? tx(o.name) : o.name) || o.id;
+  const box = (k, on) => `<label class="sopt"><input type="checkbox" name="trip_${k}"${on ? ' checked' : ''}><span>${esc(t('trip_' + k))}</span></label>`;
+  const offs = tr.offices || [];
+  return `<fieldset><legend>${esc(t('set_trip'))}</legend>${box('see', tr.see)}${box('share', tr.share)}
+    <p class="snote">${esc(offs.length ? t('trip_list').replace('{list}', offs.map(nm).join(', ')) : t('trip_none'))}</p><p class="snote">${esc(t('trip_note'))}</p></fieldset>`;
+}
 function renderSettings() {
   const opt = (name, val, cur, label) => `<label class="sopt"><input type="radio" name="${name}" value="${val}"${String(cur) === String(val) ? ' checked' : ''}><span>${esc(label)}</span></label>`;
   const NC = window.NyanCity;
@@ -1259,6 +1269,7 @@ function renderSettings() {
     <p class="snote">${esc(t('set_note'))}</p>
     <h3 class="sgroup">${esc(t('sg_office'))}</h3>
     <p class="snote">${esc(t('sg_officeHint'))}</p>
+    ${data?.trip ? tripBox() : ''}
     ${data?.hidden?.length ? `<fieldset><legend>${esc(t('set_hidden'))}</legend>${data.hidden.map((h) => `<div class="ph-copy"><span class="hid-nm">${esc(tx(h.name) || h.id)}</span><button type="button" class="ph-btn" data-unhide="${esc(h.id)}">${esc(t('set_unhide'))}</button></div>`).join('')}</fieldset>` : ''}
     <fieldset class="phone" id="set-phone"></fieldset>
     <fieldset class="phone" id="set-agents"></fieldset>`;
@@ -1395,6 +1406,10 @@ $('#settings-body').addEventListener('change', (e) => {
   if (el.name === 'tsize') { textSize = el.value; ls('mw.textSize', textSize); applyTextSize(); textChanged(); }
   if (el.name === 'opos') { officePos = el.value; ls('mw.officePos', officePos); applyOfficePos(); layoutOffice(); }
   if (el.name === 'owidth') { officeWidth = el.value; ls('mw.officeWidth', officeWidth); roomSig = ''; if (data) render(data); }   // the lounge keeps a different number of sofas
+  if (el.name === 'trip_see' || el.name === 'trip_share') {
+    const k = el.name.slice(5);
+    api('api/office/edit', { op: 'trip_set', [k]: el.checked }).then((r) => { if (!r.ok) throw new Error(r.status); poll(); }).catch(() => { el.checked = !el.checked; });
+  }
   if (el.name === 'mmalways') { mmAlways = el.checked; ls('mw.minimapAlways', mmAlways ? '1' : '0'); layoutOffice(); mmShow(); }
   if (el.name === 'city') NyanCity.setSkip(el.value === 'skip');
   if (el.name === 'ctheme') { NyanCity.setTheme(el.value); cityAutoClear(); uiThemePush(); }   // picked by hand: no automatic restore
