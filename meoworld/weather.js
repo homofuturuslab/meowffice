@@ -36,7 +36,7 @@
     if (!w || w.kind === 'clear') { if (!cv.hidden) cv.hidden = true; return; }
     if (!cv.parentNode) document.body.appendChild(cv);
     const dpr = Math.min(2, window.devicePixelRatio || 1), W = innerWidth, H = innerHeight;
-    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + 'px'; cv.style.height = H + 'px'; }
     cv.hidden = false; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     const map = !m[2], K = map ? .6 : 1, t = now / 1000, wet = w.kind === 'rain' || w.kind === 'storm';
     // light: a little darker under cloud, more in rain; snow and fog lift it to a pale grey instead

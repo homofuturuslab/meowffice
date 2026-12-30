@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.0.1 — 2026-12-31
+
+- Meoworld as an iPhone home-screen app: cars, cats and street furniture were drawn lower than the street they stand on. They now line up with the picture behind them.
+
 ## v2.0.0 — 2026-12-31
 
 - **Meoworld**, a second mode next to the office: a globe with 21 cities, a map for each, and landmarks you can step into, with local time and real weather. Your agents live there as cats and move between cities every few hours. Switch in Settings → Mode; each device remembers the mode it used last.

@@ -1358,7 +1358,7 @@
   }
 
   // ── scene state
-  let cv, g, W, H, s = 3, P, scene = null, raf = 0, base = null, walkC = null, t0 = 0, VW = 0, SW = 0, OX = 0, HDN = 0, lo = null, og = null;
+  let cv, g, W, H, s = 3, P, scene = null, raf = 0, base = null, walkC = null, t0 = 0, VW = 0, SW = 0, OX = 0, HT = 0, HDN = 0, lo = null, og = null;
   function el() {
     if (cv) return;
     cv = document.createElement('canvas'); cv.id = 'street'; cv.hidden = true; document.body.appendChild(cv);
@@ -1415,7 +1415,7 @@
   function build() {
     // the whole height always shows. The scene is a fixed 450 dots tall and 16:9 (800 dots) wide, scaled to the window height;
     // a window wider than 16:9 gets black bands left and right (SW = stage width on screen, OX = its left edge), a narrower one shows the middle.
-    const vw = innerWidth, vh = innerHeight; H = SH; s = vh / H; SW = Math.min(vw, Math.round(H * 16 / 9 * s)); OX = Math.round((vw - SW) / 2); VW = Math.min(Math.round(H * 16 / 9), Math.ceil(SW / s));
+    const vw = innerWidth, vh = HT = innerHeight; H = SH; s = vh / H; SW = Math.min(vw, Math.round(H * 16 / 9 * s)); OX = Math.round((vw - SW) / 2); VW = Math.min(Math.round(H * 16 / 9), Math.ceil(SW / s));
     // a pitch needs its width — on a narrow (phone) screen the scene is drawn minW wide and the view pans after the ball (c.pan, c.cam);
     // hd: the finished frame goes through EPX (once or twice) onto a canvas of 2× or 4× the dots — still pixel art, finer
     const sp0 = SPECIAL[scene.city.id + '/' + scene.mark.name] || {};
@@ -1428,6 +1428,7 @@
     { const k = s * (window.devicePixelRatio || 1) / (HDN || 1); cv.style.imageRendering = Math.abs(k - Math.round(k)) < .01 ? '' : 'auto';   // an uneven scale would show dots of different widths
       cv.style.left = OX + 'px'; cv.style.right = 'auto'; cv.style.boxShadow = OX ? '0 0 0 100vmax #000' : '';
       for (const el of [ov, tagEl]) if (el) { el.style.left = OX + 'px'; el.style.right = 'auto'; el.style.width = SW + 'px'; }
+      if (ov) ov.style.height = HT + 'px';   // not 100vh: in an iPhone home-screen app that is taller than innerHeight, and cars and cats slid down off the street
       if (tagEl) tagEl.style.overflow = 'hidden';
       const wx = document.getElementById('wxfx'); if (wx) wx.style.clipPath = OX ? 'inset(0 ' + OX + 'px)' : ''; }
     const { city, mark } = scene, now = new Date(), sn = sun(city.lat, city.lon, now), tod = window.MeoTod || todOf(sn);   // MeoTod: preview a time of day (testing)
@@ -1734,8 +1735,8 @@
     const Sp = S(); if (!Sp || !Sp.drawRoamer) return;
     if (!walkC) { walkC = document.createElement('canvas'); walkC.width = Sp.ROAM_W; walkC.height = Sp.ROAM_H + (Sp.ROAM_UP || 0); }
     const wg = walkC.getContext('2d'), span = (scene.RW || W) + 64, RX = scene.RX || 0, cam0 = Math.round(scene.c.cam || 0), dpr = Math.min(3, window.devicePixelRatio || 1);
-    if (ov) { if (ov.width !== Math.round(SW * dpr) || ov.height !== Math.round(innerHeight * dpr)) { ov.width = Math.round(SW * dpr); ov.height = Math.round(innerHeight * dpr); }
-      og2.setTransform(dpr, 0, 0, dpr, 0, 0); og2.clearRect(0, 0, SW, innerHeight); og2.imageSmoothingQuality = 'high'; }
+    if (ov) { if (ov.width !== Math.round(SW * dpr) || ov.height !== Math.round(HT * dpr)) { ov.width = Math.round(SW * dpr); ov.height = Math.round(HT * dpr); }
+      og2.setTransform(dpr, 0, 0, dpr, 0, 0); og2.clearRect(0, 0, SW, HT); og2.imageSmoothingQuality = 'high'; }
     let evDone = !scene.troop;
     if (scene.fb) MeoBall.frame(scene.fb, g, t, Sp, wg, walkC, base, scene.c, ov ? { g: og2, s, cam: cam0, dpr, vw: SW } : null);
     if (!scene.props) { let l = []; try { l = scene.opt && scene.opt.props && ov ? scene.opt.props(scene.c, P, scene) || [] : []; } catch (e) { console.error('props', e); } scene.props = l; }
