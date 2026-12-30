@@ -46,7 +46,7 @@ QSENT = re.compile(r"(\?|？|까요|어떠세요|어떠신가요|어떨지요|(?
 POLITE = re.compile(r"(생기면|있으면|있으시면|궁금하시면|필요하면|필요하시면|원하시면|하시려면|언제든|끝나면|되면)\s*(말씀|알려|불러)"
                     r"|\bif you (?:need|want|have)\b|\banytime\b|必要があれば|いつでも", re.I)
 NOISE = re.compile(r"^(✻|⎿|※|\? for shortcuts|⏵|new task\?|✔ Update|Ran \d+ shell|Read \d+|Referenced file|  ⎿|\d+% (until auto-compact|context)|Context (left|low)\b)")
-STATUS_MSG = re.compile(r"^⏺\s*(Compacted while idle|Task \"|Background|Update installed)")
+STATUS_MSG = re.compile(r"^[⏺●]\s*(Compacted while idle|Task \"|Background|Update installed)")
 
 
 def sig(*parts) -> str:
@@ -242,7 +242,13 @@ def tabs(lines: list[str]) -> str:
         t = l.strip(" │")
         if t.startswith("←") and t.endswith("→") and len(t) > 4:
             return re.sub(r"\s{2,}", "  ", t)[:200]
+        # Newer Claude Code (2.1.35x): "Ask  Topic 1   Topic 2   Submit", the open tab shown only by colour.
+        if TAB_STRIP.match(t):
+            return re.sub(r"\s{2,}", "  ", t)[:200]
     return ""
+
+
+TAB_STRIP = re.compile(r"^Ask\s{2,}\S.*\s{2,}Submit$")
 
 
 # EN: Claude Code's session rating ("How is Claude doing this session? (optional)" with "1: Bad  2: Fine  3: Good
@@ -292,6 +298,8 @@ def prompt(lines: list[str]) -> dict | None:
     top = m.get("line", 0)
     if m.get("cursor", 0) == 0 and 0 < top <= len(lines) and SEP.match(lines[top - 1]):
         return None
+    q = "\n".join(l for l in m.get("question", "").split("\n") if not TAB_STRIP.match(l.strip(" │")))
+    m["question"] = q
     out = {"question": m.get("question", ""), "cursor": m.get("cursor", 0), "tabs": tabs(lines),
            "options": [{"n": o["n"], "label": o["label"][:200]} for o in m["options"]],
            "sig": sig(m.get("question", ""), *[o["label"] for o in m["options"]])}
@@ -369,7 +377,7 @@ def parse_chat(lines: list[str], agy: bool, raw: list[str] | None = None) -> dic
     body = [l for l in head[max(lu, 0):] if l.strip() and not SEP.match(l)]
     # Status notes (⏺ Compacted…, Task … still running) are not the reply.
     is_status = [bool(STATUS_MSG.match(l.lstrip())) for l in body]
-    starts = [i for i, l in enumerate(body) if l.lstrip().startswith("⏺") and not is_status[i]]
+    starts = [i for i, l in enumerate(body) if l.lstrip().startswith(("⏺", "●")) and not is_status[i]]
     ns = starts[-1] if starts else 0
     cut = next((i for i in range(ns + 1 if starts else 0, len(body)) if is_status[i]), len(body))
     body = body[ns:cut][-24:]
@@ -384,7 +392,7 @@ def parse_chat(lines: list[str], agy: bool, raw: list[str] | None = None) -> dic
             continue
         sub = None
         keep.append(l)
-    msg = [re.sub(r"^⏺\s*", "", l.strip()) for l in keep if not NOISE.match(l.strip())]
+    msg = [re.sub(r"^[⏺●]\s*", "", l.strip()) for l in keep if not NOISE.match(l.strip())]
     msg = [m for m in msg if m and not re.match(r"^[│├└┌┐┘┤┬┴┼─]+$", m)]
     if not msg:
         return None
@@ -511,7 +519,7 @@ def live_reply(lines: list[str], agy: bool) -> dict | None:
         # ("  Running tests" over "  ⎿ …" after a blank line).
         def starts(i: int) -> bool:
             l = head[i]
-            if l.startswith("⏺"):
+            if l.startswith(("⏺", "●")):      # "●" on Windows
                 return True
             if not (l.startswith("  ") and l[2:3].strip() != "" and (i == 0 or not head[i - 1].strip())):
                 return False
@@ -522,7 +530,7 @@ def live_reply(lines: list[str], agy: bool) -> dict | None:
         st = max((i for i in range(len(head)) if starts(i)), default=-1)
         lu = max((i for i, l in enumerate(head) if re.match(r"^❯\s+\S", l)), default=-1)
         if st >= 0 and st > lu and not STATUS_MSG.match(head[st]):
-            block = [re.sub(r"^(⏺\s?|  )", "", head[st])] + head[st + 1:]
+            block = [re.sub(r"^([⏺●]\s?|  )", "", head[st])] + head[st + 1:]
             if any(l.lstrip().startswith("⎿") for l in block) or re.match(r"^[A-Za-z_][\w.-]*\(", block[0]):
                 run = _run_parts([l for l in block if l.strip()][:40])
             else:

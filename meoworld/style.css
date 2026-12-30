@@ -1,0 +1,489 @@
+@font-face { font-family: "Galmuri11"; src: url("fonts/Galmuri11-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Galmuri11"; src: url("fonts/Galmuri11.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+/* Meoworld is a picture-first page: the map keeps its own night colours (DESIGN.md allows data colours for maps). */
+:root { --ink:#eaf2ff; --dim:#8fa3c7; --accent:#ffd166; --panel:rgba(14,20,44,.82); --line:rgba(143,163,199,.28); }
+* { box-sizing:border-box; }
+html, body { margin:0; height:100%; overflow:hidden; background:#060a1a; color:var(--ink);
+  font-family: ui-monospace, "SF Mono", Menlo, "Apple SD Gothic Neo", monospace; }
+canvas { position:fixed; inset:0; width:100%; height:100%; display:block; touch-action:none; cursor:grab; }
+canvas.drag { cursor:grabbing; }
+canvas.city { cursor:default; }
+canvas.point { cursor:pointer; }
+[hidden] { display:none !important; }
+.ui { position:fixed; }
+#logo { top:max(34px, env(safe-area-inset-top)); left:50%; transform:translateX(-50%); text-align:center; pointer-events:none; transition:opacity .4s; white-space:nowrap; }
+#logo h1 { margin:0; font-size:76px; letter-spacing:4px; line-height:1; text-shadow:4px 0 #ff7aa2, 0 4px #3a2b6b, 4px 4px #3a2b6b; }
+.opt { display:flex; gap:8px; align-items:center; cursor:pointer; margin-top:4px; }
+#logo .en { margin-top:10px; font-size:14px; letter-spacing:10px; color:var(--accent); }
+.sub { margin-top:8px; font-size:13px; color:var(--dim); }
+#cityhead { top:max(18px, env(safe-area-inset-top)); left:24px; display:flex; gap:14px; align-items:flex-start; }
+#cityhead h2 { margin:0; font-size:28px; letter-spacing:2px; text-shadow:2px 2px #3a2b6b; }
+#cityhead .sub { margin-top:4px; }
+#status { top:max(20px, env(safe-area-inset-top)); right:24px; text-align:right; font-size:12px; color:var(--dim); line-height:1.8; }
+#status b { color:var(--ink); }
+.pick select { font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--line); padding:3px 6px; margin-left:4px; }
+.live { display:inline-block; width:8px; height:8px; margin-right:6px; background:#5ee68a; box-shadow:0 0 6px #5ee68a; }
+#feed { left:28px; bottom:max(28px, env(safe-area-inset-bottom)); width:320px; max-width:calc(100vw - 56px); pointer-events:none; }
+#feed .t { font-size:11px; color:var(--dim); letter-spacing:2px; margin-bottom:8px; }
+.msg { background:var(--panel); border:1px solid var(--line); padding:8px 10px; margin-top:6px; font-size:12px; line-height:1.5; animation:in .5s ease-out both; }
+.msg .who { color:var(--accent); } .msg .where { color:var(--dim); }
+@keyframes in { from { opacity:0; transform:translateY(8px); } }
+#menu { left:50%; transform:translateX(-50%); bottom:max(34px, env(safe-area-inset-bottom)); display:flex; gap:12px; }
+.btn { font:inherit; font-size:15px; letter-spacing:2px; color:var(--ink); background:var(--panel); border:2px solid var(--line);
+  padding:12px 22px; cursor:pointer; box-shadow:4px 4px 0 rgba(0,0,0,.45); }
+.btn.small { font-size:12px; padding:7px 12px; letter-spacing:1px; }
+.btn:hover, .btn:focus-visible { border-color:var(--accent); color:var(--accent); outline:none; }
+.btn:active { transform:translate(2px,2px); box-shadow:2px 2px 0 rgba(0,0,0,.45); }
+.btn.main { background:#ffd166; color:#1c1430; border-color:#ffd166; }
+.btn.main:hover { background:#ffe39a; color:#1c1430; }
+#hint { left:50%; transform:translateX(-50%); bottom:max(96px, calc(env(safe-area-inset-bottom) + 70px)); font-size:11px; color:var(--dim); letter-spacing:1px; pointer-events:none; white-space:nowrap; }
+body.incity #hint { bottom:max(18px, env(safe-area-inset-bottom)); }
+#card { right:24px; bottom:max(28px, env(safe-area-inset-bottom)); width:290px; background:var(--panel); border:1px solid var(--line);
+  padding:14px 16px; font-size:12px; line-height:1.7; box-shadow:4px 4px 0 rgba(0,0,0,.45); }
+body.incity #card { top:110px; bottom:auto; }
+#card h3 { margin:0 0 6px; font-size:16px; letter-spacing:1px; }
+#card .k { color:var(--dim); }
+#card ul { margin:6px 0 0; padding-left:16px; }
+#card .btn { margin-top:10px; width:100%; font-size:13px; padding:9px; }
+#tip { position:fixed; pointer-events:none; background:var(--panel); border:1px solid var(--line); padding:6px 9px; font-size:12px; white-space:nowrap; transform:translate(14px,-50%); }
+#badge { position:fixed; left:50%; top:max(10px, env(safe-area-inset-top)); transform:translateX(-50%); font-size:10px; color:#1c1430; background:#8fa3c7; padding:2px 8px; letter-spacing:2px; white-space:nowrap; }
+body.incity #logo, body.incity #menu, body.incity #feed { display:none; }
+@media (max-width:760px) {
+  #logo h1 { font-size:44px; } #logo .sub { display:none; } #feed { display:none; }
+  #status { top:auto; bottom:max(96px, calc(env(safe-area-inset-bottom) + 80px)); right:16px; }
+  #status #statline { display:none; }
+  #cityhead { left:16px; } #cityhead h2 { font-size:22px; }
+  #card { left:16px; right:16px; width:auto; bottom:110px; }
+  body.incity #card { top:auto; bottom:max(40px, env(safe-area-inset-bottom)); }
+  #menu { width:calc(100vw - 32px); gap:8px; } .btn { flex:1; min-width:0; padding:12px 6px; font-size:13px; letter-spacing:0; white-space:nowrap; }
+  #hint { display:none; }
+  body.incity #badge { display:none; }
+}
+@media (prefers-reduced-motion: reduce) { .msg { animation:none; } }
+
+/* landmark street view (street.js) */
+#street { position: fixed; inset: 0; z-index: 5; image-rendering: pixelated; }
+#streethead { position: fixed; top: max(12px, calc(env(safe-area-inset-top) + 4px)); left: max(16px, env(safe-area-inset-left)); z-index: 6; display: flex; gap: 12px; align-items: flex-start; }
+#streethead h2 { margin: 0; font-size: 20px; color: #fff; text-shadow: 0 1px 0 #0008; }
+#streethead .sub { color: #e8ecf8; text-shadow: 0 1px 0 #0008; font-size: 12px; }
+body.instreet #cityhead, body.instreet #hint, body.instreet #card { display: none !important; }
+
+/* ── Pixel UI (12/19): Galmuri everywhere, at its crisp sizes (12px and whole multiples), square pixel edges.
+   Logo = Meowffice 0.4.1 header logo (#product in core style.css): yellow Galmuri11 bold, dark-brown outline and a
+   drop below it for the 3D look, scaled up by whole steps so it stays crisp. */
+html, body, .btn, .pick select, #tip { font-family: "Galmuri11", "Apple SD Gothic Neo", monospace; -webkit-font-smoothing: none; font-smooth: never; }
+body, .msg, #card, #tip, #status, .sub, #hint, #feed .t, .btn.small { font-size: 12px; }
+#logo h1 { font-family: "Galmuri11", sans-serif; font-weight: 700; font-size: 72px; line-height: 1.15; letter-spacing: 6px; color: #ffd84a;
+  text-shadow: 3px 0 #2a1a12, -3px 0 #2a1a12, 0 3px #2a1a12, 0 -3px #2a1a12, 6px 0 #2a1a12, -6px 0 #2a1a12, 0 6px #2a1a12, 0 -6px #2a1a12,
+    3px 3px #2a1a12, -3px 3px #2a1a12, 3px -3px #2a1a12, -3px -3px #2a1a12, 6px 6px #2a1a12, -6px 6px #2a1a12, 6px -6px #2a1a12, -6px -6px #2a1a12,
+    6px 3px #2a1a12, -6px 3px #2a1a12, 6px -3px #2a1a12, -6px -3px #2a1a12, 3px 6px #2a1a12, -3px 6px #2a1a12, 3px -6px #2a1a12, -3px -6px #2a1a12,
+    0 9px #2a1a12, 0 12px #2a1a12, 3px 12px #2a1a12, -3px 12px #2a1a12, 6px 12px #2a1a12, -6px 12px #2a1a12, 3px 9px #2a1a12, -3px 9px #2a1a12, 6px 9px #2a1a12, -6px 9px #2a1a12; }
+#logo .en { font-weight: 700; font-size: 12px; letter-spacing: 10px; color: #ffd84a; margin-top: 16px; text-shadow: 1px 0 #2a1a12, -1px 0 #2a1a12, 0 1px #2a1a12, 0 2px #2a1a12; }
+#cityhead h2 { font-weight: 700; font-size: 24px; color: #ffd84a; letter-spacing: 2px;
+  text-shadow: 2px 0 #2a1a12, -2px 0 #2a1a12, 0 2px #2a1a12, 0 -2px #2a1a12, 2px 2px #2a1a12, -2px 2px #2a1a12, 2px -2px #2a1a12, -2px -2px #2a1a12, 0 4px #2a1a12; }
+#streethead h2 { font-weight: 700; font-size: 24px; color: #ffd84a;
+  text-shadow: 2px 0 #2a1a12, -2px 0 #2a1a12, 0 2px #2a1a12, 0 -2px #2a1a12, 2px 2px #2a1a12, -2px 2px #2a1a12, 2px -2px #2a1a12, -2px -2px #2a1a12, 0 4px #2a1a12; }
+/* panels and buttons: flat dot style — solid fill and a 2px rim, no bevel, no drop shadow (too much 3D clashes with the dots) */
+:root { --panel: #121a38; --line: #3b4a7a; }
+.msg, #card, #tip, .pick select { background: var(--panel); border: 2px solid var(--line); border-radius: 0;
+  box-shadow: none; }
+.btn { font-size: 12px; font-weight: 700; letter-spacing: 2px; border-radius: 0; border: 2px solid #0a0f24;
+  background: #26346a; color: #eaf2ff; box-shadow: none; padding: 12px 22px; }
+.btn:hover, .btn:focus-visible { color: #ffd84a; border-color: #0a0f24; }
+.btn.main { background: #ffd84a; color: #2a1a12; border-color: #2a1a12; box-shadow: none; }
+.btn.main:hover { background: #ffe680; color: #2a1a12; }
+.btn:active { transform: none; box-shadow: none; filter: brightness(.85); }
+#badge { font-size: 12px; letter-spacing: 2px; background: #ffd84a; color: #2a1a12; box-shadow: none; padding: 1px 8px; }
+#feed .t { color: #ffd84a; letter-spacing: 4px; }
+.live { box-shadow: none; }
+@media (max-width: 760px) {
+  #logo h1 { font-size: 48px; letter-spacing: 4px;
+    text-shadow: 2px 0 #2a1a12, -2px 0 #2a1a12, 0 2px #2a1a12, 0 -2px #2a1a12, 4px 0 #2a1a12, -4px 0 #2a1a12, 0 4px #2a1a12, 0 -4px #2a1a12,
+      2px 2px #2a1a12, -2px 2px #2a1a12, 2px -2px #2a1a12, -2px -2px #2a1a12, 4px 4px #2a1a12, -4px 4px #2a1a12, 4px -4px #2a1a12, -4px -4px #2a1a12,
+      4px 2px #2a1a12, -4px 2px #2a1a12, 4px -2px #2a1a12, -4px -2px #2a1a12, 2px 4px #2a1a12, -2px 4px #2a1a12, 2px -4px #2a1a12, -2px -4px #2a1a12,
+      0 6px #2a1a12, 0 8px #2a1a12, 2px 8px #2a1a12, -2px 8px #2a1a12, 4px 8px #2a1a12, -4px 8px #2a1a12, 2px 6px #2a1a12, -2px 6px #2a1a12, 4px 6px #2a1a12, -4px 6px #2a1a12; }
+  .btn { font-size: 12px; }
+}
+#logo { top: max(46px, env(safe-area-inset-top)); }
+/* name tags over our cats in the street view (street.js syncTags): pixel font, sharp at 12px */
+#streetcats { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 5; pointer-events: none; }
+#wxfx { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 5; pointer-events: none; }
+#streettags { position: fixed; inset: 0; z-index: 6; pointer-events: none; }
+#streettags .stag { position: absolute; transform: translate(-50%, -100%); white-space: nowrap; font: 1em/1 Galmuri11, "Apple SD Gothic Neo", monospace;
+  background: #121a38ee; color: #ffd84a; padding: .25em .5em; border: 2px solid #ffd84a; box-shadow: none; }
+#streettags .stag i { font-style: normal; color: #cfe0ff; margin-left: 6px; }
+
+/* messenger (냥월드 메신저) */
+#msgbtn { top: max(96px, calc(env(safe-area-inset-top) + 76px)); right: 24px; z-index: 8; }
+/* Messenger = the 0.4.1 chat window (core/web style.css .chat): cat ears, a thick fur-coloured edge, the fur header with the face,
+   the dark screen with round bubbles, the shortcut-key row, the cream input and the round paw button. Full screen on a phone. */
+@font-face { font-family: "Galmuri14"; src: url("fonts/Galmuri14.woff2") format("woff2"); font-display: swap; }
+:is(#msgr, .msgrc) { --fur: #ffd84a; --ink: #1d1b26; --cream: #f4efe6; position: fixed; top: max(150px, calc(env(safe-area-inset-top) + 130px)); right: 24px; z-index: 9;
+  width: 400px; max-width: calc(100vw - 32px); height: min(640px, calc(100vh - 180px)); display: flex; flex-direction: column;
+  background: var(--ink); color: var(--cream); border: 4px solid var(--fur); border-radius: 18px; box-shadow: 0 0 0 4px var(--ink); font-size: 12px; }
+:is(#msgr, .msgrc)[hidden] { display: none; }
+:is(#msgr, .msgrc)::before, :is(#msgr, .msgrc)::after { content: ""; position: absolute; top: -26px; width: 44px; height: 30px; background: var(--fur); clip-path: polygon(50% 0, 100% 100%, 0 100%); z-index: -1; }
+:is(#msgr, .msgrc)::before { left: 26px; } :is(#msgr, .msgrc)::after { right: 26px; }
+body:not(.incity):not(.intower) :is(#msgr, .msgrc) { top: auto; bottom: max(96px, calc(env(safe-area-inset-bottom) + 76px)); left: 50%; right: auto; transform: translateX(-50%); }
+:is(#msgr, .msgrc) .chat-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 12px; background: var(--fur); color: #2a1a12; border-radius: 12px 12px 0 0; flex: none; }
+:is(#msgr, .msgrc) .chat-head canvas, :is(#msgr, .msgrc) .chat-head .hf { width: 48px; height: 33px; flex: none; image-rendering: pixelated; }
+:is(#msgr, .msgrc) .chat-who { display: flex; flex-direction: column; gap: 2px; line-height: 1.25; min-width: 0; flex: 1; }
+:is(#msgr, .msgrc) .chat-who b { font: 400 15px "Galmuri14", "Galmuri11", sans-serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#msgr, .msgrc) .chat-who span { font-size: 12px; opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#msgr, .msgrc) .chat-who .doing { opacity: 1; }
+:is(#msgr, .msgrc) .chat-conn { width: 10px; height: 10px; border-radius: 2px; background: #7a5a3a; flex: none; }
+:is(#msgr, .msgrc) .chat-conn.on { background: #3fae5a; } :is(#msgr, .msgrc) .chat-conn.off { background: #d8452f; }
+:is(#msgr, .msgrc) .chat-x { flex: none; width: 32px; height: 30px; padding: 0; display: grid; place-items: center; border: 2px solid #2a1a12; background: var(--cream); color: #2a1a12;
+  border-radius: 8px; font: inherit; font-weight: 700; cursor: pointer; }
+:is(#msgr, .msgrc) .chat-x svg { display: block; }
+:is(#msgr, .msgrc) .mt { display: flex; gap: 6px; padding: 8px 8px 0; flex: none; }
+:is(#msgr, .msgrc) .mt button { flex: 1; font: inherit; font-weight: 700; color: var(--cream); background: #2a2738; border: 2px solid #3a3550; border-radius: 10px; padding: 7px; cursor: pointer; }
+:is(#msgr, .msgrc) .mt button.on { color: #2a1a12; background: var(--fur); border-color: #2a1a12; }
+:is(#msgr, .msgrc) .chat-screen { position: relative; flex: 1; min-height: 0; margin: 8px 8px 0; background: #121019; border: 3px solid #3a3550; border-radius: 8px; overflow: hidden; }
+:is(#msgr, .msgrc) .chat-screen > .ml, :is(#msgr, .msgrc) .chat-screen > .chat-log { position: absolute; inset: 0; overflow-y: auto; }
+:is(#msgr, .msgrc) .ml { padding: 4px 0; }
+:is(#msgr, .msgrc) .mg { padding: 10px 12px 4px; color: #98989d; letter-spacing: 1px; }
+:is(#msgr, .msgrc) .mi { display: flex; align-items: center; gap: 10px; padding: 8px 10px; cursor: pointer; border-bottom: 1px solid #24213a; }
+:is(#msgr, .msgrc) .mi:hover { background: #24213a; }
+:is(#msgr, .msgrc) .mx { flex: 1; min-width: 0; line-height: 1.6; }
+:is(#msgr, .msgrc) .mx b { color: var(--cream); }
+:is(#msgr, .msgrc) .mr { color: #98989d; margin-left: 4px; } :is(#msgr, .msgrc) .ms { margin-left: 6px; } :is(#msgr, .msgrc) .mtm { float: right; color: #98989d; }
+:is(#msgr, .msgrc) .mw { color: #b9b4c8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(#msgr, .msgrc) .pin { flex: none; width: 30px; height: 28px; padding: 0; border: 2px solid #3a3550; background: #2a2738; color: var(--cream); border-radius: 8px; cursor: pointer; }
+:is(#msgr, .msgrc) .chat-log { display: flex; flex-direction: column; gap: 8px; padding: 12px 10px; }
+:is(#msgr, .msgrc) .msg { display: flex; gap: 8px; align-items: flex-end; background: none; border: 0; padding: 0; margin: 0; animation: none; flex: none; }
+:is(#msgr, .msgrc) .msg .av { width: 32px; height: 22px; flex: none; image-rendering: pixelated; margin-bottom: 2px; }
+:is(#msgr, .msgrc) .msg .who { color: #98989d; margin: 0 0 3px 2px; }
+:is(#msgr, .msgrc) .bub2 { max-width: min(78%, 680px); padding: 9px 12px; border-radius: 16px; font: 15px/1.5 "Galmuri14", "Galmuri11", sans-serif; white-space: pre-wrap; word-break: break-word; }
+:is(#msgr, .msgrc) .msg > div { min-width: 0; max-width: 82%; } :is(#msgr, .msgrc) .msg > div .bub2 { max-width: 100%; display: inline-block; }
+:is(#msgr, .msgrc) .msg.a .bub2 { background: #2a2738; color: var(--cream); border-bottom-left-radius: 4px; }
+:is(#msgr, .msgrc) .msg.u { justify-content: flex-end; }
+:is(#msgr, .msgrc) .msg.u .bub2 { background: var(--cream); color: #1d1b26; border-bottom-right-radius: 4px; }
+:is(#msgr, .msgrc) .msg em { font-style: normal; color: #6f6a80; font-size: 12px; flex: none; }
+:is(#msgr, .msgrc) .msg.u em { order: -1; }
+:is(#msgr, .msgrc) .bub2 .kc { display: inline-block; padding: 0 6px; border: 2px solid #3a3550; border-bottom-width: 4px; border-radius: 8px; background: #2a2738; color: var(--cream); font: 700 12px "Galmuri11", monospace; }
+:is(#msgr, .msgrc) .chat-keys { display: flex; gap: 6px; overflow-x: auto; padding: 8px; scrollbar-width: none; flex: none; }
+:is(#msgr, .msgrc) .chat-keys::-webkit-scrollbar { display: none; }
+:is(#msgr, .msgrc) .chat-keys button { flex: none; min-width: 46px; height: 36px; padding: 0 8px; border: 2px solid #3a3550; border-bottom-width: 4px; border-radius: 10px; background: #2a2738;
+  color: var(--cream); font: 700 12px "Galmuri11", monospace; cursor: pointer; display: grid; place-items: center; }
+:is(#msgr, .msgrc) .chat-keys button:active { border-bottom-width: 2px; transform: translateY(2px); }
+:is(#msgr, .msgrc) .chat-in { display: flex; gap: 8px; align-items: flex-end; padding: 0 8px calc(10px + env(safe-area-inset-bottom)); flex: none; }
+:is(#msgr, .msgrc) .chat-in textarea { flex: 1; min-width: 0; height: 46px; max-height: 120px; resize: none; padding: 11px 12px; border-radius: 14px; border: 2px solid #3a3550;
+  background: var(--cream); color: #1d1b26; font: 15px/1.4 "Galmuri14", "Galmuri11", sans-serif; outline: none; }
+:is(#msgr, .msgrc) .chat-in textarea:focus { border-color: var(--fur); }
+:is(#msgr, .msgrc) .chat-in .pic, :is(#msgr, .msgrc) .chat-in .send { flex: none; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; padding: 0; }
+:is(#msgr, .msgrc) .chat-in .pic { background: #2a2738; color: var(--cream); border: 2px solid #3a3550; }
+:is(#msgr, .msgrc) .chat-in .send { background: var(--fur); color: #2a1a12; border: 2px solid #2a1a12; }
+:is(#msgr, .msgrc) .chat-in .send:disabled { opacity: .5; cursor: default; }
+.mface { display: inline-block; flex: none; image-rendering: pixelated; }
+.mface.grp { width: 32px; height: 22px; background: #ffd84a; color: #2a1a12; font: 700 8px/22px monospace; text-align: center; font-style: normal; border-radius: 4px; }
+/* Info sheet (0.4.1 office.js openAgent): a bottom sheet over a dim backdrop */
+#msheet-back { position: fixed; inset: 0; z-index: 20; background: #0008; }
+#msheet { position: fixed; left: 50%; bottom: 0; transform: translateX(-50%); z-index: 21; width: min(640px, 100%); max-height: 82vh; overflow-y: auto;
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); background: #1c1c1e; color: #f4efe6; border-radius: 16px 16px 0 0; border-top: 3px solid #3a3a3c; font-size: 12px; }
+#msheet .sh-head { display: flex; gap: 14px; align-items: center; }
+#msheet .sh-head .big { width: 64px; height: 44px; image-rendering: pixelated; flex: none; }
+#msheet .sh-head h2 { margin: 0; font: 400 24px "Galmuri11", sans-serif; font-weight: 700; }
+#msheet .sub { color: #98989d; margin-top: 4px; line-height: 1.6; }
+#msheet .sh-acts { margin-left: auto; align-self: flex-start; }
+#msheet .pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-weight: 700; background: #2c2c2e; color: #f4efe6; margin-right: 4px; }
+#msheet .pill.working { background: #3fae5a; color: #0d1a10; }
+#msheet .why { margin: 14px 0 0; padding: 10px 12px; background: #2c2c2e; border-radius: 10px; line-height: 1.6; }
+#msheet h3 { margin: 16px 0 6px; font-size: 12px; color: #98989d; font-weight: 700; }
+#msheet .quote { padding: 10px 12px; border-left: 3px solid #ffd84a; background: #2c2c2e; border-radius: 0 10px 10px 0; font: 15px/1.5 "Galmuri14", "Galmuri11", sans-serif; }
+#msheet .row { display: flex; gap: 8px; margin-top: 14px; }
+#msheet .row button { flex: 1; padding: 10px; border-radius: 10px; border: 2px solid #3a3a3c; background: #2c2c2e; color: #f4efe6; font: inherit; font-weight: 700; cursor: pointer; }
+#msheet .row button.main { background: #ffd84a; color: #2a1a12; border-color: #2a1a12; }
+@media (max-width: 767px), (pointer: coarse) {
+  :is(#msgr, .msgrc), body:not(.incity):not(.intower) :is(#msgr, .msgrc) { inset: 0; top: 0; left: 0; right: 0; bottom: 0; transform: none; width: auto; max-width: none; height: auto; z-index: 30;
+    border-width: 0; border-radius: 0; box-shadow: none; padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+  :is(#msgr, .msgrc)::before, :is(#msgr, .msgrc)::after { display: none; }
+  :is(#msgr, .msgrc) .chat-head { border-radius: 0; padding-top: calc(8px + env(safe-area-inset-top)); }
+  :is(#msgr, .msgrc) .chat-x { width: 40px; height: 38px; }
+}
+
+/* inside the tower (tower.js) */
+#towercv { position: fixed; inset: 0; z-index: 5; image-rendering: pixelated; background: #0b1030; }
+#towertags { position: fixed; inset: 0; z-index: 6; pointer-events: none; }
+#towertags .ttag { position: absolute; white-space: nowrap; font: 1em/1 Galmuri11, "Apple SD Gothic Neo", monospace; }
+#towertags .room { transform: translate(-100%, -50%); background: #121a38ee; color: #ffd84a; padding: .3em .5em; border: 2px solid #ffd84a; text-align: right; }
+#towertags .room i { display: block; font-style: normal; color: #cfe0ff; margin-top: .3em; font-size: .9em; }
+#towertags .who { transform: translate(-50%, -100%); color: #fff; background: #121a38cc; padding: .15em .4em; }
+#towertags .logo { transform: translate(-50%, -50%); color: #2a1a12; font-weight: 700; letter-spacing: .2em; }
+#towertags .plate { transform: translate(-50%, -50%); color: #ffd84a; font-weight: 700; }
+#towertags .dim { transform: translate(-50%, -50%); color: #6f7fa6; }
+#towertags .nm { transform: translateY(-100%); background: #000a; color: #fff; padding: .2em .4em; font-size: .85em; }
+#towertags .nm i { font-style: normal; color: #cfe0ff; }
+#towertags .say { transform: translateX(-50%); background: #eaf2ff; color: #1c1430; padding: .25em .5em; border: 2px solid #02040c; font-size: .85em; }
+#towerbar { left: 50%; transform: translateX(-50%); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 7; background: #121a38; border: 2px solid #ffd84a;
+  box-shadow: none; padding: 10px 14px; font-size: 12px; text-align: center; max-width: calc(100vw - 40px); }
+#towerbar b { color: #ffd84a; } #towerbar span { color: #8fa3c7; margin-left: 6px; } #towerbar > div { margin-top: 6px; color: #cfe0ff; }
+#towerbar .tb { display: flex; gap: 8px; justify-content: center; margin-top: 8px; }
+body.intower #cityhead, body.intower #hint, body.intower #card, body.intower #menu, body.intower #feed, body.intower #logo, body.intower #streethead { display: none !important; }
+/* on the globe the messenger button sits in the bottom row (#msgmenu); the floating one is for the city, street and tower */
+body:not(.incity):not(.intower) #msgbtn { display: none; }
+body.diving .ui { opacity: 0; pointer-events: none; transition: opacity .3s; }
+
+/* ── Duel stage (duel.js, #/duel): canvas 640×360 dots + an HTML layer at the same scale + the game screen iframe ── */
+#duelcv { position: fixed; inset: 0; z-index: 5; image-rendering: pixelated; background: #05040c; }
+#duelscreen { position: fixed; z-index: 6; background: transparent; }
+#duelscreen iframe { width: 100%; height: 100%; border: 0; display: block; background: #05040c; }
+#duelui { position: fixed; left: 0; top: 0; width: 640px; height: 360px; z-index: 7; pointer-events: none; transform-origin: 0 0;
+  font: 8px/1 Galmuri11, "Apple SD Gothic Neo", monospace; color: #fff; }
+#duelui > * { position: absolute; white-space: nowrap; }
+#duelui .c0 { color: #38c8ff; } #duelui .c1 { color: #ff7a5c; }
+#duelui .title { left: 0; width: 640px; top: 3px; text-align: center; color: #ffd84a; letter-spacing: .15em; }
+#duelui .badge { left: 180px; top: 44px; padding: 2px 3px; background: #24203a; color: #cfd0ff; }
+#duelui .badge.live { background: #ff3b3b; color: #fff; }
+#duelui .cam { top: 106px; width: 120px; padding: 2px 0; background: #0c0a18; overflow: hidden; text-overflow: ellipsis; }
+#duelui .cam.c0 { left: 22px; } #duelui .cam.c1 { left: 498px; }
+#duelui .cam b { display: inline-block; width: 11px; text-align: center; color: #0c0a18; margin-right: 3px; }
+#duelui .cam.c0 b { background: #38c8ff; } #duelui .cam.c1 b { background: #ff7a5c; }
+#duelui .cam span { color: #fff; }
+#duelui .camsub { top: 116px; width: 116px; line-height: 10px; padding: 2px; background: #0c0a18e0; }
+#duelui .camsub.c0 { left: 22px; } #duelui .camsub.c1 { left: 498px; }
+#duelui .camsub em { font-style: normal; display: block; color: #8d88c0; }
+#duelui .camsub em.think { color: #ffd84a; } #duelui .camsub u { text-decoration: none; }
+#duelui .camsub small { font-size: 8px; color: #8d88c0; }
+#duelui .fouls { display: block; } #duelui .fouls i { display: inline-block; width: 4px; height: 6px; margin-right: 2px; background: #2c2850; }
+#duelui .fouls i.on { background: #ff3b3b; }
+#duelui .plate { top: 294px; width: 136px; text-align: center; color: #fff; overflow: hidden; text-overflow: ellipsis; }
+#duelui .plate.c0 { left: 96px; } #duelui .plate.c1 { left: 408px; }
+#duelui .plate b { color: inherit; }
+#duelui .plate.c0 b { color: #38c8ff; } #duelui .plate.c1 b { color: #ff7a5c; }
+#duelui .bug { left: 260px; width: 120px; top: 262px; text-align: center; background: #0c0a18; border-top: 2px solid #ffd84a; padding: 3px 0 4px; }
+#duelui .bug .sc { font-size: 24px; line-height: 24px; }
+#duelui .bug .sc i { font-style: normal; color: #6f6aa8; margin: 0 6px; }
+#duelui .bug .ser { color: #cfd0ff; margin-top: 3px; }
+#duelui .ticker { left: 0; width: 628px; top: 346px; padding: 2px 6px 3px; background: #0c0a18e6; border-top: 1px solid #ffd84a; color: #e8e6ff;
+  overflow: hidden; text-overflow: ellipsis; }
+#duelui .ticker b { margin-right: 4px; }
+#duelui .over { left: 176px; width: 288px; top: 110px; text-align: center; font-size: 24px; color: #ffd84a; text-shadow: 2px 2px 0 #0c0a18; }
+#duelbar { position: fixed; z-index: 8; left: 12px; top: 12px; }
+body.induel #msgbtn, body.induel :is(#msgr, .msgrc), body.induel #langbtn { display: none !important; }
+/* real chat (messenger.js, 12/21): a tool the agent used, a quiet line */
+:is(#msgr, .msgrc) .msg.t { justify-content: center; } :is(#msgr, .msgrc) .msg.t .tl { color: #8a85a0; font-size: 12px; max-width: 92%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(#msgr, .msgrc) .chat-in textarea:disabled { opacity: .55; }
+
+/* gather / scatter (flock.js): cute SVG lettering, each letter hops in turn */
+#flock { top: max(150px, calc(env(safe-area-inset-top) + 130px)); right: 24px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; z-index: 6; }
+body.incity #flock { top: max(100px, calc(env(safe-area-inset-top) + 82px)); right: auto; left: 24px; align-items: flex-start; }
+body.instreet #flock, body.intower #flock { display: none; }
+.fl-btn { all: unset; cursor: pointer; display: block; line-height: 0; transform-origin: 50% 70%; transition: transform .12s; -webkit-tap-highlight-color: transparent; }
+.fl-btn:hover { transform: rotate(-3deg) scale(1.06); }
+.fl-btn:active { transform: scale(.94); }
+.fl-btn:focus-visible { outline: 3px dashed #ffd84a; outline-offset: 3px; }
+.fl-btn.pop { animation: fl-pop .45s ease-out; }
+.fl-ch { font: 700 20px Galmuri11, sans-serif; fill: #fff; stroke: #2a1a12; stroke-width: 5px; stroke-linejoin: round; paint-order: stroke; text-anchor: middle;
+  transform-box: fill-box; transform-origin: 50% 100%; animation: fl-hop 1.8s ease-in-out infinite; }
+.fl-sub { font: 400 11px Galmuri11, sans-serif; fill: #2a1a12; text-anchor: middle; }
+@keyframes fl-hop { 0%, 70%, 100% { transform: translateY(0) rotate(0); } 78% { transform: translateY(-5px) rotate(-6deg); } 86% { transform: translateY(0) rotate(4deg); } }
+@keyframes fl-pop { 0% { transform: scale(1); } 40% { transform: scale(1.18) rotate(4deg); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .fl-ch, .fl-btn.pop { animation: none; } }
+@media (max-width: 767px) { #flock { top: max(120px, calc(env(safe-area-inset-top) + 100px)); right: 12px; } body.incity #flock { left: 16px; top: max(84px, calc(env(safe-area-inset-top) + 70px)); } }
+/* the office: the real Meowffice page (?mw=tower) over everything (app.js officeFrame) */
+#office { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 9000; background: rgba(11, 16, 48, .55); }   /* the tower city's map shows through, dimmed */
+#office:not(.on) { pointer-events: none; visibility: hidden; }   /* loaded but not shown: keeps its size (city.js draws at once) */
+/* messenger: pictures and videos in a message (messenger.js media) */
+.mmedia { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.mmedia .mimg, .mmedia .mvid { max-width: min(260px, 100%); max-height: 220px; border-radius: 10px; background: #0b1030; display: block; }
+.mmedia .mimg { cursor: zoom-in; object-fit: contain; }
+.mbig { position: fixed; inset: 0; z-index: 9500; background: rgba(5,8,24,.88); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
+.mbig img { max-width: 94vw; max-height: 92vh; image-rendering: auto; border-radius: 8px; margin: auto; }
+.mbig { overflow: auto; justify-content: flex-start; align-items: flex-start; } .mbig img.zoom { max-width: none; max-height: none; height: auto; flex: none; }
+.mbig .mzoom { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 24px; background: rgba(20,24,48,.92); cursor: default; }
+.mbig .mzoom button { width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: #4a5078; color: #fff; font: 22px/1 sans-serif; cursor: pointer; }
+.mbig .mzoom span { min-width: 52px; text-align: center; color: #fffc; font: 13px/1 sans-serif; -webkit-font-smoothing: antialiased; }
+/* messenger: the live line while an agent works (messenger.js liveSet) */
+:is(#msgr, .msgrc) .msg.typing .bub2 { min-width: 120px; }
+:is(#msgr, .msgrc) .lv-text { white-space: pre-wrap; margin-bottom: 4px; }
+:is(#msgr, .msgrc) .lv-run b { display: block; font-size: 12px; opacity: .9; }
+:is(#msgr, .msgrc) .lv-run pre { margin: 3px 0; padding: 4px 6px; background: rgba(0,0,0,.25); border-radius: 6px; font-size: 11px; white-space: pre-wrap; max-height: 110px; overflow: auto; }
+:is(#msgr, .msgrc) .lv-run pre.o { opacity: .75; }
+:is(#msgr, .msgrc) .lv-tasks { list-style: none; margin: 4px 0; padding: 0; font-size: 12px; }
+:is(#msgr, .msgrc) .lv-tasks .d1 { opacity: .55; text-decoration: line-through; } :is(#msgr, .msgrc) .lv-tasks .d2 { font-weight: 700; } :is(#msgr, .msgrc) .lv-tasks .n { opacity: .7; }
+:is(#msgr, .msgrc) .lv-st { font-size: 12px; opacity: .85; }
+:is(#msgr, .msgrc) .lv-st .dots i { display: inline-block; width: 4px; height: 4px; margin-right: 2px; background: currentColor; animation: lvdot 1s infinite; }
+:is(#msgr, .msgrc) .lv-st .dots i:nth-child(2) { animation-delay: .2s; } :is(#msgr, .msgrc) .lv-st .dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes lvdot { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
+/* messenger button, dot style: flat yellow, a 3px dark rim drawn as four box-shadows so the corners stay
+   notched like a pixel sprite, Galmuri11 bold, a dot speech-bubble cat icon; pressing moves it 3px down, no glow */
+#msgbtn { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px 8px 10px; margin: 3px; border: 0; border-radius: 0;
+  background: #ffd84a; color: #2a1a12; font: 700 12px/1 Galmuri11, "Apple SD Gothic Neo", monospace; letter-spacing: 1px;
+  box-shadow: 0 -3px #2a1a12, 0 3px #2a1a12, -3px 0 #2a1a12, 3px 0 #2a1a12, inset 0 -3px #d9a520, inset 0 3px #fff3b0; image-rendering: pixelated; }
+#msgbtn .pxi { display: block; flex: none; }
+#msgbtn:hover { background: #ffe680; color: #2a1a12; }
+#msgbtn:active { transform: translateY(3px); filter: none; box-shadow: 0 -3px #2a1a12, 0 3px #2a1a12, -3px 0 #2a1a12, 3px 0 #2a1a12, inset 0 3px #d9a520; }
+#msgbtn[aria-expanded="true"] { background: #fff3b0; }
+/* over the office (its iframe, z 9000): bottom-left, clear of the office's own top bar */
+/* Arrange bar: tile / cascade / close all, small, bottom right; only with 2+ conversation windows on a desktop. */
+#msgrarr { position: fixed; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 9250; display: flex; gap: 4px; padding: 4px; background: #14122a; box-shadow: 0 -2px #2a1a12, 0 2px #2a1a12, -2px 0 #2a1a12, 2px 0 #2a1a12; }
+#msgrarr[hidden] { display: none; }
+#msgrarr button { font: 12px/1 Galmuri11, "Apple SD Gothic Neo", monospace; padding: 5px 7px; border: 0; border-radius: 0; background: #2a2748; color: #e8e4ff; cursor: pointer; white-space: nowrap; }
+#msgrarr button:hover { background: #ffd84a; color: #2a1a12; }
+body.induel #msgrarr { display: none; }
+body.inoffice #msgbtn { display: inline-flex !important; z-index: 9100; }   /* same place and size as on the city map, on every screen but the globe */
+body.inoffice :is(#msgr, .msgrc) { z-index: 9200; }
+body.inoffice.diving .ui#msgbtn { opacity: 1; pointer-events: auto; }
+/* messenger battery sheet (messenger.js usageDraw), over the chat log */
+:is(#msgr, .msgrc) .musage { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 3; max-height: calc(100% - 16px); overflow-y: auto; background: #1d1b26; border: 2px solid var(--fur); padding: 10px 12px; font-size: 12px; color: var(--cream); }
+:is(#msgr, .msgrc) .musage .uh { display: flex; justify-content: space-between; align-items: center; font: 700 13px Galmuri11, monospace; color: var(--fur); margin-bottom: 6px; }
+:is(#msgr, .msgrc) .musage .uh button { background: none; border: 0; color: var(--cream); cursor: pointer; font-size: 14px; }
+:is(#msgr, .msgrc) .musage .ug { margin: 8px 0 2px; opacity: .7; }
+:is(#msgr, .msgrc) .musage .ur { margin: 6px 0; } :is(#msgr, .msgrc) .musage .un { display: flex; justify-content: space-between; gap: 8px; }
+:is(#msgr, .msgrc) .musage .ub { height: 10px; background: #2a2738; border: 2px solid #3a3550; margin-top: 3px; }
+:is(#msgr, .msgrc) .musage .ub i { display: block; height: 100%; background: #3fae5a; } :is(#msgr, .msgrc) .musage .ub.mid i { background: #ffd84a; } :is(#msgr, .msgrc) .musage .ub.low i { background: #d8452f; }
+:is(#msgr, .msgrc) .musage .ux, :is(#msgr, .msgrc) .musage .uw { opacity: .7; margin-top: 2px; }
+/* the messenger on a phone. iOS zooms the page in when a text box under 16px gets the focus (the panel then
+   runs off the right edge) — 16px there. While the keyboard is up the panel follows the visible part (messenger.js --vvh). */
+@media (max-width: 767px), (pointer: coarse) {
+  :is(#msgr, .msgrc) .chat-in textarea { font-size: 16px; }
+  :is(#msgr, .msgrc).kb, body:not(.incity):not(.intower) :is(#msgr, .msgrc).kb { bottom: auto; height: var(--vvh); top: var(--vvt, 0px); }
+  :is(#msgr, .msgrc).kb .chat-in { padding-bottom: 8px; }
+}
+:is(#msgr, .msgrc) .chat-in .pic:disabled { opacity: .5; }
+:is(#msgr, .msgrc) .chat-att { display: flex; gap: 8px; align-items: center; padding: 0 8px 8px; flex: none; overflow-x: auto; }
+:is(#msgr, .msgrc) .chat-att[hidden] { display: none; }
+:is(#msgr, .msgrc) .chat-att .chip { position: relative; flex: none; width: 56px; height: 56px; border: 2px solid #3a3550; border-radius: 10px; overflow: hidden; background: #2a2738; display: grid; place-items: center; color: var(--cream); }
+:is(#msgr, .msgrc) .chat-att .chip img { width: 100%; height: 100%; object-fit: cover; }
+:is(#msgr, .msgrc) .chat-att .chip i { font-style: normal; font-size: 20px; }
+:is(#msgr, .msgrc) .chat-att .chip button { position: absolute; top: 0; right: 0; width: 22px; height: 22px; padding: 0; border: 0; background: #1d1b26cc; color: var(--cream); font-size: 12px; cursor: pointer; }
+:is(#msgr, .msgrc) .chat-att em { font-style: normal; color: #b9b4c8; font-size: 12px; }
+/* the office's way back to the city map (app.js officeShow) — over the frame, where the frame's title was */
+#officeback { position: fixed; z-index: 9100; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); }
+#officeback[hidden], body.diving #officeback { display: none; }
+
+/* messenger windows on a desktop (messenger.js floaty): moved by the head, resized by the corner */
+:is(#msgr, .msgrc) .grip { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; z-index: 5; pointer-events: none; border-radius: 0 0 12px 0;
+  background: linear-gradient(135deg, transparent 50%, var(--fur) 50%, var(--fur) 62%, transparent 62%, transparent 74%, var(--fur) 74%, var(--fur) 86%, transparent 86%); }
+:is(#msgr, .msgrc) .chat-head { cursor: move; touch-action: none; }
+:is(#msgr, .msgrc) .chat-head button { cursor: pointer; }
+@media (max-width: 767px), (pointer: coarse) {
+  :is(#msgr, .msgrc) .grip { display: none; }
+  :is(#msgr, .msgrc) .chat-head { cursor: default; touch-action: auto; }
+}
+@media (min-width: 768px) and (pointer: fine) { :is(#msgr, .msgrc) [data-back] { display: none; } }
+/* tool lines (🔧) sit at the left, notices stay in the middle */
+:is(#msgr, .msgrc) .msg.t.tool { justify-content: flex-start; }
+/* resize from every edge and corner (messenger.js floaty .rz), several conversation windows */
+:is(#msgr, .msgrc) .rz { position: absolute; z-index: 6; touch-action: none; }
+:is(#msgr, .msgrc) .rz.n { top: -9px; left: 12px; right: 12px; height: 12px; cursor: ns-resize; }
+:is(#msgr, .msgrc) .rz.s { bottom: -9px; left: 12px; right: 12px; height: 12px; cursor: ns-resize; }
+:is(#msgr, .msgrc) .rz.e { right: -9px; top: 12px; bottom: 12px; width: 12px; cursor: ew-resize; }
+:is(#msgr, .msgrc) .rz.w { left: -9px; top: 12px; bottom: 12px; width: 12px; cursor: ew-resize; }
+:is(#msgr, .msgrc) :is(.rz.ne, .rz.nw, .rz.se, .rz.sw) { width: 21px; height: 21px; }
+:is(#msgr, .msgrc) .rz.ne { top: -9px; right: -9px; cursor: nesw-resize; }
+:is(#msgr, .msgrc) .rz.nw { top: -9px; left: -9px; cursor: nwse-resize; }
+:is(#msgr, .msgrc) .rz.se { bottom: -9px; right: -9px; cursor: nwse-resize; }
+:is(#msgr, .msgrc) .rz.sw { bottom: -9px; left: -9px; cursor: nesw-resize; }
+@media (max-width: 767px), (pointer: coarse) { :is(#msgr, .msgrc) .rz { display: none; } }
+#msheet-back { z-index: 99990; } #msheet { z-index: 99991; } .mbig { z-index: 99995; }
+
+/* rename in the info sheet: the harness's own /rename */
+#msheet .rn { margin-left: 6px; width: 28px; height: 26px; border: 2px solid #3a3a3c; background: #2c2c2e; color: #f4efe6; border-radius: 8px; cursor: pointer; font-size: 14px; vertical-align: middle; }
+#msheet .rn:disabled { opacity: .35; cursor: not-allowed; }
+#msheet .rnno { color: #ffb4a8; }
+#msheet .rnbox { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+#msheet .rnbox[hidden] { display: none; }
+#msheet .rnbox input { flex: 1; min-width: 0; padding: 7px 9px; border-radius: 8px; border: 2px solid #3a3a3c; background: #1d1b26; color: #f4efe6; font: inherit; font-size: 16px; }
+#msheet .rnbox button { padding: 7px 12px; border-radius: 8px; border: 2px solid #2a1a12; background: #ffd84a; color: #2a1a12; font: inherit; font-weight: 700; cursor: pointer; }
+#msheet .rnmsg { flex-basis: 100%; font-size: 12px; color: #ffd166; }
+/* the settings card goes in front of the messenger windows */
+@media (min-width: 768px) and (pointer: fine) { #card { z-index: 99000; } }
+/* 12/23 a long run of tool calls folded into one line (as the Meowffice chat) */
+:is(#msgr, .msgrc) details.tg { margin: 2px 0; }
+:is(#msgr, .msgrc) details.tg > summary { color: #8a85a0; font-size: 12px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 2px 0; }
+:is(#msgr, .msgrc) details.tg[open] > summary { color: #b9b4cc; }
+body.officesheet #office { z-index: 99500; }   /* 12/23 the office settings in front of the messenger windows */
+/* 12/23 a sound file in a message: its name and a player */
+.mmedia .maud { display: flex; align-items: center; gap: 10px; width: min(290px, 100%); box-sizing: border-box; padding: 10px 12px; border-radius: 14px; background: #2a2738; color: var(--cream); font: 12px/1.3 "Galmuri11", sans-serif; }
+.mmedia .maud button { flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: #ffd84a; color: #2b1c10; font: 700 16px/1 sans-serif; cursor: pointer; }
+.mmedia .maud > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.mmedia .maud .sn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mmedia .maud input { width: 100%; height: 18px; margin: 0; accent-color: #ffd84a; cursor: pointer; }
+.mmedia .maud .st { color: #b9b4cc; }
+/* 12/23 phone front page: the badge, the logo and the gather button sat on one another under the notch, and the long button label was cut */
+@media (max-width: 767px) {
+  #badge { top: max(8px, calc(env(safe-area-inset-top) + 2px)); font-size: 10px; letter-spacing: 1px; }
+  #logo { top: max(40px, calc(env(safe-area-inset-top) + 28px)); }
+  #flock { top: max(150px, calc(env(safe-area-inset-top) + 136px)); }
+  #flock .fl-btn svg { max-width: calc(100vw - 24px); height: auto; }
+  #menu .btn { flex: 1 1 auto; letter-spacing: 0; padding: 12px 4px; }
+}
+/* 12/23 a message still waiting in the harness's line (sent while it works) */
+:is(#msgr, .msgrc) .msg.u.pending .bub2 { opacity: .6; }
+:is(#msgr, .msgrc) .msg.u.pending .qs { display: block; margin-top: 4px; font-size: 12px; text-align: right; opacity: .9; }
+
+/* favourite star in the messenger's agent list */
+:is(#msgr, .msgrc) .pin.star { font-size: 16px; line-height: 1; margin-right: 4px; color: #98989d; }
+:is(#msgr, .msgrc) .pin.star.on { color: #ffd84a; border-color: #ffd84a; }
+body.inoffice :is(#badge, #logo, #cityhead, #status, #feed, #hint, #menu, #flock, #tip, #streettags, #streetcats) { visibility: hidden; }   /* 12/25: only the map shows behind the office frame */
+/* (garbled letters in the "working" bubble) dot-font rendering without smoothing breaks small faded text and the code font — smooth it here, and give code a font that has Korean too */
+:is(#msgr, .msgrc) :is(.lv-run, .lv-st, .lv-tasks, .lv-text) { -webkit-font-smoothing: auto; font-smooth: auto; }
+:is(#msgr, .msgrc) .lv-run pre { font-family: ui-monospace, "SF Mono", Menlo, "Apple SD Gothic Neo", monospace; }
+
+/* the landmark's card inside its street view, top right (under the messenger button) */
+#markinfo { position: fixed; top: max(150px, calc(env(safe-area-inset-top) + 130px)); right: 24px; z-index: 7; width: 250px; max-width: 62vw; padding: 10px 12px;
+  background: var(--panel); border: 1px solid var(--line); font-size: 12px; line-height: 1.5; }
+#markinfo h3 { margin: 0 0 4px; font-size: 15px; letter-spacing: 1px; }
+#markinfo .k { color: var(--dim); }
+#markinfo .btn { margin-top: 8px; width: 100%; font-size: 12px; padding: 7px; }
+body:not(.instreet):not(.incity) #markinfo, body.intower #markinfo, body.inoffice #markinfo, body.induel #markinfo { display: none !important; }
+
+/* full view of a messenger window (button beside ✕) */
+:is(#msgr, .msgrc).max { left: 6px !important; top: 40px !important; width: calc(100vw - 12px) !important; height: calc(100dvh - 46px) !important; }
+#msgr.max { top: 6px !important; height: calc(100dvh - 12px) !important; }
+:is(#msgr, .msgrc).max :is(.rz, .grip) { display: none; }
+#streettags .stag { pointer-events: auto; cursor: pointer; touch-action: none; }
+@media (max-width: 767px), (pointer: coarse) { :is(#msgr, .msgrc) [data-max] { display: none; } }
+
+/* no head count on the screen (it is in the settings card); settings is a gear by the language button; the two bottom buttons are the same size */
+#status #statline { display: none; }
+#status .gear { margin-left: 6px; font-size: 16px; line-height: 1; padding-left: 8px; padding-right: 8px; vertical-align: middle; }
+#menu .btn { flex: 1 1 0; min-width: 190px; text-align: center; white-space: nowrap; }
+#card .statbox { margin: 0 0 10px; padding: 0 0 8px; border-bottom: 2px solid #3b4a7a; font-size: 12px; line-height: 1.8; color: var(--dim); }
+#card .statbox b { color: var(--ink); }
+@media (max-width: 767px) { #menu .btn { min-width: 0; } }
+#markinfo ul { margin: 4px 0 0; padding-left: 16px; max-height: 40vh; overflow: auto; }
+
+.mbig .mzoom button:disabled { opacity: .35; cursor: default; }
+
+/* messenger list: who runs each agent — company logo, model, thinking effort */
+:is(#msgr, .msgrc) .mk { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; vertical-align: middle; color: #d8d2e6; white-space: nowrap; }
+:is(#msgr, .msgrc) .mlogo { width: 18px; height: 18px; image-rendering: pixelated; flex: none; }
+:is(#msgr, .msgrc) .me { padding: 0 5px; border: 1px solid #5a5478; border-radius: 6px; color: #ffd84a; line-height: 1.3; }
+/* effort colour: the harder it thinks, the redder */
+:is(#msgr, .msgrc) .me:is(.e-minimal, .e-none, .e-off) { color: #9aa3b8; border-color: #4c5268; }
+:is(#msgr, .msgrc) .me.e-low { color: #7fd4ff; border-color: #3f6f8c; }
+:is(#msgr, .msgrc) .me.e-medium { color: #ffd84a; border-color: #8a7430; }
+:is(#msgr, .msgrc) .me.e-high { color: #ff9d3c; border-color: #96582a; }
+:is(#msgr, .msgrc) .me.e-xhigh { color: #ff6347; border-color: #a23c30; }
+:is(#msgr, .msgrc) .me:is(.e-max, .e-ultra) { color: #fff; background: #d92638; border-color: #ff6a70; }
+
+/* the phone screen was cluttered. The info box starts folded to its title (tap to open) on the Messenger row,
+   and the gather button sits on the row below instead of under the Messenger button. */
+@media (max-width: 767px) {
+  #markinfo { top: max(96px, calc(env(safe-area-inset-top) + 76px)); left: 12px; right: auto; width: auto; max-width: calc(100vw - 176px); padding: 7px 10px; }
+  #markinfo h3 { margin: 0; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #markinfo h3::after { content: ' \25BE'; opacity: .7; }
+  #markinfo:not(.open) > :not(h3) { display: none; }
+  #markinfo.open { max-width: calc(100vw - 24px); width: 270px; z-index: 9; }
+  #markinfo.open h3 { white-space: normal; margin-bottom: 4px; }
+  #markinfo.open h3::after { content: ' \25B4'; }
+  body.incity #flock { left: 12px; top: max(140px, calc(env(safe-area-inset-top) + 120px)); }
+}
+/* tables (and bold, code) in the chat bubbles, looks as in the Meowffice chat; a wide table scrolls sideways */
+:is(#msgr, .msgrc) .bub2 .mdtbl { overflow-x: auto; margin: 8px 0; max-width: 100%; }
+:is(#msgr, .msgrc) .bub2 table { border-collapse: collapse; font: inherit; }
+:is(#msgr, .msgrc) .bub2 :is(th, td) { border: 1px solid #ffffff2e; padding: 4px 8px; text-align: left; vertical-align: top; min-width: 4em; word-break: keep-all; overflow-wrap: break-word; }
+:is(#msgr, .msgrc) .bub2 th { background: #ffffff14; font-weight: 400; }
+:is(#msgr, .msgrc) .msg.u .bub2 :is(th, td) { border-color: #0000002a; }
+:is(#msgr, .msgrc) .msg.u .bub2 th { background: #0000000f; }
+:is(#msgr, .msgrc) .bub2 b { font-weight: 400; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+:is(#msgr, .msgrc) .bub2 code { background: #0006; padding: 1px 5px; border-radius: 5px; font: 12px ui-monospace, Menlo, monospace; }
+:is(#msgr, .msgrc) .msg.u .bub2 code { background: #0002; }
+:is(#msgr, .msgrc) .bub2 > pre { margin: 6px 0; padding: 8px; background: #0b0a10; color: #d6dae3; border-radius: 8px; overflow-x: auto; font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: pre; }
+/* phones: the landmark header fits one line — buttons keep their size, a long name is cut (it stands in full in the box below) */
+@media (max-width: 767px) { #streethead { right: 12px; } #streethead .btn { flex: none; white-space: nowrap; } #streethead > div { min-width: 0; } #streethead :is(h2, .sub) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
+/* nothing said yet: no empty news box */
+#feed:has(#msgs:empty) { display: none; }

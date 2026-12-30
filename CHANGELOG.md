@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.0.0 — 2026-12-31
+
+- **Meoworld**, a second mode next to the office: a globe with 21 cities, a map for each, and landmarks you can step into, with local time and real weather. Your agents live there as cats and move between cities every few hours. Switch in Settings → Mode; each device remembers the mode it used last.
+- **Messenger** in Meoworld: a list of your agents and their chats, several windows on a computer (move, resize, tile, cascade), full screen on a phone. Rename a session from its info window; the battery button shows what is left of Claude Code, Codex and agy limits.
+- **Gather 'round / Scatter**: call every agent to one city, on all your devices.
+- **Meowffice Tower**: an office building inside Meoworld with its own floors and seats, saved apart from the office's.
+- One server, one address: `/` opens the mode used last, `/meowffice/` is the office, `/meoworld/` the world. Old addresses keep working.
+- Chat: Codex conversations show as bubbles (macOS and Linux; on Windows Codex keeps the terminal view), and Codex can join a meeting.
+- Chat: videos and sound files that agents send, or that you attach, play in the bubble. Pictures up to 100 MB can be attached (was 10 MB).
+- Chat: the picture viewer has zoom buttons; four windows tile as 2 × 2; the battery button shows remaining limits as bars.
+- Fixed: "type your own answer" did not open with newer Claude Code versions, and a `claude -p` run started from a session replaced that session's chat.
+- Windows: while Claude Code works, the live card no longer mixes earlier lines into a command's output.
+- iPhone home-screen app: the page starts below the status bar. Remove the icon and add it again to get this.
+
 ## v0.4.1 — 2026-12-19
 
 - **Travellers**: if you run Meowffice on more than one computer in your tailnet, the agents awake on the others can sit in a **travellers' room** in this office, named "<agent> · <computer>". Click one to chat with it as with your own agents; the chat goes through this server, to the addresses you list under `annexes` in `office.json` only. Two choices in **Settings → Travellers**: *show the agents of my other computers' offices in the travellers' office* (on) and *show this computer's agents in my other offices* (off until you turn it on). With the second off, other offices are refused. The room is made the first time it is needed, just above the lowest floor; travellers are never passed on, so two offices showing each other do not multiply.

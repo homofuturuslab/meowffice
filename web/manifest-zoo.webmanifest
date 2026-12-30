@@ -3,7 +3,7 @@
   "short_name": "Meowffice",
   "description": "A pixel cat office for the AI coding agents running in your tmux.",
   "start_url": "./",
-  "scope": "./",
+  "scope": "../",
   "display": "standalone",
   "background_color": "#141320",
   "theme_color": "#141320",

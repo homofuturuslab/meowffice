@@ -243,7 +243,7 @@ class Meetings:
         if want == "none":
             return None
         office = {a["id"]: a for a in self.agents()}
-        ok = lambda i: i in office and office[i].get("kind") in ("claude", "agy") and office[i].get("state") != "sleep"   # noqa: E731
+        ok = lambda i: i in office and office[i].get("kind") in ("claude", "agy", "codex") and office[i].get("state") != "sleep"   # noqa: E731
         if want != "auto":
             ids = [want]
         else:
@@ -339,7 +339,7 @@ class Meetings:
     @staticmethod
     def _free(a: dict) -> bool:
         """Awake, idle, not waiting for the user, and a program whose answers we can read back."""
-        return a.get("state") == "idle" and not a.get("asks") and a.get("kind") in ("claude", "agy")
+        return a.get("state") == "idle" and not a.get("asks") and a.get("kind") in ("claude", "agy", "codex")
 
     def _type(self, name: str, text: str) -> bool:
         if not tmux_io.exists(name) or not tmux_io.send(name, text, paste=True):
@@ -397,6 +397,9 @@ class Meetings:
             path = transcripts.transcript_path(cs.get("cwd", ""), cs["sessionId"])
             items = transcripts.chat_items(path, 80)
             breaks = transcripts.chat_breaks(path)
+        elif (cx := transcripts.codex_rollout(name)):        # Codex: its rollout file, read the same way as the chat popup
+            items = transcripts.codex_items(cx, 80)
+            breaks = [it.get("ts") or "" for it in items if it.get("role") == "u"]
         else:
             conv = transcripts.agy_conversation(name)
             items = transcripts.agy_items(conv, 80) if conv else []

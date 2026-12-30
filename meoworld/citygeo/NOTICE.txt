@@ -1,0 +1,3 @@
+citygeo/*.png, *.json: city boundaries, coastline, water, parks and woods from OpenStreetMap
+(© OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright), fetched 2026-12-19
+via the Overpass API and rasterised. Shown on screen as "지형 © OpenStreetMap 기여자".

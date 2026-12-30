@@ -36,7 +36,7 @@ const I18N = {
     'e_bot-end': '{name} done', 'e_bot-fail': '{name} failed',
     why: 'Why', lastAsk: 'Last request', owner: 'Run by', see: 'See {name}', cat: '{fur} cat', botAria: 'Bot {name}, {st}', model: 'Model', guess: '(estimated)',
     office: 'Office', staff: 'Staff', langBtn: 'Language: English (tap for 한국어)',
-    phImg: 'Text or an image, nya 🐾', attPick: 'Add an image', attCam: 'Take a photo', attLib: 'Choose pictures', attDel: 'Remove this image', attType: 'Only PNG, JPEG, GIF or WebP images, or MP4, MOV or WebM videos, nya', attVidBig: 'That video is over 200 MB, nya', attBig: 'That image is over 10 MB, nya', attMax: 'Up to {n} images at a time, nya', attFail: 'Could not upload the image, nya · your message is still here', attUp: 'Uploading, nya…',
+    phImg: 'Text or an image, nya 🐾', attPick: 'Add an image', attCam: 'Take a photo', attLib: 'Choose pictures', attDel: 'Remove this image', attType: 'Only PNG, JPEG, GIF or WebP images, or MP4, MOV or WebM videos, nya', attVidBig: 'That video is over 200 MB, nya', attBig: 'That image is over 100 MB, nya', attMax: 'Up to {n} images at a time, nya', attFail: 'Could not upload the image, nya · your message is still here', attUp: 'Uploading, nya…',
     send: 'Send', ph: 'Type here, nya~ 🐾',
     lost: 'Lost the terminal, nya (is the server running?)', retry: 'Reconnect', demoNote: 'Demo mode, nya — nothing reaches a real terminal',
     noteBoard: 'Notice board — {n} new while you were away', sysOpen: 'tap for processes', info: 'Details', openApp: 'Open in the Claude app ↗', appNone: "Didn't open? The Claude app may not be installed.", appGet: 'Get the Claude app', imgSave: 'Save', imgPrev: 'Previous image', imgNext: 'Next image', toolsN: '{n} steps',
@@ -109,7 +109,7 @@ const I18N = {
     'e_bot-end': '{name} 끝', 'e_bot-fail': '{name} 실패',
     why: '판정', lastAsk: '마지막 요청', owner: '맡은 직원', see: '{name} 보기', cat: '{fur} 고양이', botAria: '봇 {name}, {st}', model: '모델', guess: '(추정)',
     office: '사무실', staff: '직원 목록', langBtn: '언어: 한국어 (누르면 日本語)',
-    phImg: '글도 그림도 붙여라 냥 🐾', attPick: '그림 넣기', attCam: '사진 찍기', attLib: '사진 고르기', attDel: '이 그림 빼기', attType: 'PNG·JPEG·GIF·WebP 그림이나 MP4·MOV·WebM 동영상만 된다 냥', attVidBig: '200MB 넘는 동영상이다 냥', attBig: '10MB 넘는 그림이다 냥', attMax: '그림은 한 번에 {n}장까지다 냥', attFail: '그림을 못 올렸다 냥 · 쓴 글은 그대로 있다', attUp: '올리는 중 냥…',
+    phImg: '글도 그림도 붙여라 냥 🐾', attPick: '그림 넣기', attCam: '사진 찍기', attLib: '사진 고르기', attDel: '이 그림 빼기', attType: 'PNG·JPEG·GIF·WebP 그림이나 MP4·MOV·WebM 동영상만 된다 냥', attVidBig: '200MB 넘는 동영상이다 냥', attBig: '100MB 넘는 그림이다 냥', attMax: '그림은 한 번에 {n}장까지다 냥', attFail: '그림을 못 올렸다 냥 · 쓴 글은 그대로 있다', attUp: '올리는 중 냥…',
     send: '보내기', ph: '대화를 입력해라 냥 🐾',
     lost: '터미널 연결이 끊겼다 냥 (서버가 켜져 있나?)', retry: '다시 연결', demoNote: '데모 모드다 냥 — 진짜 터미널로는 안 간다',
     noteBoard: '게시판 — 자리 비운 사이 새 소식 {n}건', sysOpen: '눌러서 프로세스 보기', info: '정보 보기', openApp: 'Claude 앱에서 열기 ↗', appNone: '안 열렸나요? Claude 앱이 없는 것 같다냥.', appGet: 'Claude 앱 받기', imgSave: '저장', imgPrev: '이전 그림', imgNext: '다음 그림', toolsN: '작업 {n}개',
@@ -177,7 +177,7 @@ const I18N = {
     'e_bot-end': '{name} 完了', 'e_bot-fail': '{name} 失敗',
     why: '判定', lastAsk: '最後の依頼', owner: '担当', see: '{name} を見る', cat: '{fur}猫', botAria: 'ボット {name}、{st}', model: 'モデル', guess: '（推定）',
     office: 'オフィス', staff: 'スタッフ一覧', langBtn: '言語: 日本語（押すと English）',
-    phImg: '文字も画像も貼れるにゃ 🐾', attPick: '画像を追加', attCam: '写真を撮る', attLib: '写真を選ぶ', attDel: 'この画像を外す', attType: 'PNG・JPEG・GIF・WebP の画像か MP4・MOV・WebM の動画だけにゃ', attVidBig: '200MB を超える動画にゃ', attBig: '10MB を超える画像にゃ', attMax: '画像は一度に {n} 枚までにゃ', attFail: '画像を上げられなかったにゃ・書いた文はそのまま', attUp: 'アップロード中にゃ…',
+    phImg: '文字も画像も貼れるにゃ 🐾', attPick: '画像を追加', attCam: '写真を撮る', attLib: '写真を選ぶ', attDel: 'この画像を外す', attType: 'PNG・JPEG・GIF・WebP の画像か MP4・MOV・WebM の動画だけにゃ', attVidBig: '200MB を超える動画にゃ', attBig: '100MB を超える画像にゃ', attMax: '画像は一度に {n} 枚までにゃ', attFail: '画像を上げられなかったにゃ・書いた文はそのまま', attUp: 'アップロード中にゃ…',
     send: '送信', ph: 'ここに入力してにゃ 🐾',
     lost: '端末との接続が切れたにゃ（サーバーは動いてる？）', retry: '再接続', demoNote: 'デモモードだにゃ — 本物の端末には届かない',
     noteBoard: '掲示板 — 留守の間の新着 {n}件', sysOpen: '押してプロセスを見る', info: '詳細', openApp: 'Claude アプリで開く ↗', appNone: '開かなかった？ Claude アプリが入っていないかもにゃ。', appGet: 'Claude アプリを入手', imgSave: '保存', imgPrev: '前の画像', imgNext: '次の画像', toolsN: '作業 {n}件',
@@ -279,23 +279,23 @@ const SPX = {
   dog: {
     en: { citySub: "Let's have a pawsome day at work, woof!", fl_cats: '{n} dogs' },
     ko: {},
-    ja: { attType: 'PNG・JPEG・GIF・WebP の画像だけだワン', attBig: '10MB を超える画像だワン', attMax: '画像は一度に {n} 枚までだワン', mNone: '先に選んでワン', mTypePh: 'ここに書いてワン' },
+    ja: { attType: 'PNG・JPEG・GIF・WebP の画像だけだワン', attBig: '100MB を超える画像だワン', attMax: '画像は一度に {n} 枚までだワン', mNone: '先に選んでワン', mTypePh: 'ここに書いてワン' },
   },
   dino: {
     en: { citySub: "Let's have a roar-some day at work, rawr!", fl_cats: '{n} dinos' },
     ko: { citySub: '오늘도 힘차게 일해 보자 크앙!' },
-    ja: { citySub: '今日も元気に働こうガオ！', attType: 'PNG・JPEG・GIF・WebP の画像だけだガオ', attBig: '10MB を超える画像だガオ', attMax: '画像は一度に {n} 枚までだガオ', mNone: '先に選んでガオ', mTypePh: 'ここに書いてガオ' },
+    ja: { citySub: '今日も元気に働こうガオ！', attType: 'PNG・JPEG・GIF・WebP の画像だけだガオ', attBig: '100MB を超える画像だガオ', attMax: '画像は一度に {n} 枚までだガオ', mNone: '先に選んでガオ', mTypePh: 'ここに書いてガオ' },
   },
   ocean: {
     en: { citySub: "Let's have a fin-tastic day at work, blub!", fl_cats: '{n} sea friends' },
     ko: { citySub: '오늘도 즐겁게 헤엄쳐 일해 보자 뽀글!' },
-    ja: { citySub: '今日も楽しく泳いで働こうぷく！', attType: 'PNG・JPEG・GIF・WebP の画像だけだぷく', attBig: '10MB を超える画像だぷく', attMax: '画像は一度に {n} 枚までだぷく', mNone: '先に選んでぷく', mTypePh: 'ここに書いてぷく' },
+    ja: { citySub: '今日も楽しく泳いで働こうぷく！', attType: 'PNG・JPEG・GIF・WebP の画像だけだぷく', attBig: '100MB を超える画像だぷく', attMax: '画像は一度に {n} 枚までだぷく', mNone: '先に選んでぷく', mTypePh: 'ここに書いてぷく' },
   },
   zoo: {
     en: { citySub: "Let's all have a wild-ly good day at work!", fl_cats: '{n} animals' },
     ko: {
       citySub: '오늘도 다 같이 즐겁게 일해 봐요!',
-      phImg: '글도 그림도 붙여 주세요 🐾', attType: 'PNG·JPEG·GIF·WebP 그림만 돼요', attBig: '10MB 넘는 그림이에요', attMax: '그림은 한 번에 {n}장까지예요',
+      phImg: '글도 그림도 붙여 주세요 🐾', attType: 'PNG·JPEG·GIF·WebP 그림만 돼요', attBig: '100MB 넘는 그림이에요', attMax: '그림은 한 번에 {n}장까지예요',
       attFail: '그림을 못 올렸어요 · 쓴 글은 그대로 있어요', attUp: '올리는 중…', ph: '대화를 입력해 주세요 🐾',
       lost: '터미널 연결이 끊겼어요 (서버가 켜져 있나요?)', demoNote: '데모 모드예요 — 진짜 터미널로는 안 가요',
       peekMsg: '터미널 화면', blocked: '터미널에 다른 화면이 떠 있어서 말이 안 들어가요',
@@ -312,7 +312,7 @@ const SPX = {
       ph_funnel: '이 주소에 Funnel 이 켜져 있어요! 쥬피스는 그 요청을 거절하지만 Funnel 은 꺼 두세요.', ph_copied: '복사했어요!',
       set_cbgNote: '움직이면 배터리를 조금 더 써요(1초에 5번 정도). 폰은 처음에 정지로 시작해요.',
     },
-    ja: { citySub: '今日もみんなで楽しく働こう！', attType: 'PNG・JPEG・GIF・WebP の画像だけだよ', attBig: '10MB を超える画像だよ', attMax: '画像は一度に {n} 枚までだよ', mNone: '先に選んでね', mTypePh: 'ここに書いてね' },
+    ja: { citySub: '今日もみんなで楽しく働こう！', attType: 'PNG・JPEG・GIF・WebP の画像だけだよ', attBig: '100MB を超える画像だよ', attMax: '画像は一度に {n} 枚までだよ', mNone: '先に選んでね', mTypePh: 'ここに書いてね' },
   },
 };
 // Toyffice speaks like the zoo (no pun ending, friendly tone), with its own greeting.

@@ -10,6 +10,7 @@ JA: エージェントの発言を読むだけ: Claude Code の会話記録（~/
 """
 from __future__ import annotations
 
+import datetime
 import html
 import json
 import os
@@ -80,7 +81,10 @@ def claude_sessions() -> dict:
         if j.get("jobId"):
             jobs[j["jobId"]] = j
         if tm:
-            if tm not in out or j.get("updatedAt", 0) > out[tm].get("updatedAt", 0):
+            # A headless `claude -p` started from inside the pane (a bot, a test run) inherits its tmux and writes a session
+            # file too (entrypoint sdk-*). The pane's own interactive session wins over it; then the newest.
+            rank = lambda s: (not str(s.get("entrypoint") or "").startswith("sdk"), s.get("updatedAt", 0))
+            if tm not in out or rank(j) > rank(out[tm]):
                 out[tm] = j
     # A session sent to the background goes on in another process and another transcript; the one in the pane only names
     # it (parkedJobId) and its own transcript stops. The conversation, status and link are the background one's.
@@ -263,6 +267,13 @@ _INJECT = re.compile(r"<(system-reminder|local-command-caveat|command-message|co
 _tail_cache: dict = {}
 
 
+def _epoch(iso: str) -> float:
+    try:
+        return datetime.datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() if iso else 0
+    except ValueError:
+        return 0
+
+
 def analyze_transcript(path: Path) -> dict:
     """Summarise the end of a transcript (last 64 KB). Cached by mtime and size."""
     try:
@@ -278,7 +289,7 @@ def analyze_transcript(path: Path) -> dict:
     lines = raw.splitlines()[1:] if st.st_size > TAIL_BYTES else raw.splitlines()
     pending: dict = {}
     err_run = 0
-    last_user = last_text = last_role = model = last_ts = ""
+    last_user = last_text = last_role = model = last_ts = effort = moved = ""
     for line in lines:
         try:
             e = json.loads(line)
@@ -287,6 +298,8 @@ def analyze_transcript(path: Path) -> dict:
         role = e.get("type")
         if role not in ("user", "assistant") or e.get("isSidechain"):
             continue
+        if not e.get("isMeta"):
+            moved = e.get("timestamp") or moved
         content = (e.get("message") or {}).get("content")
         if isinstance(content, str):
             content = [{"type": "text", "text": content}]
@@ -313,7 +326,10 @@ def analyze_transcript(path: Path) -> dict:
                 if t and not t.startswith("<"):
                     last_user, last_role = t, "user"
         if role == "assistant":
-            model = (e.get("message") or {}).get("model") or model
+            m_ = (e.get("message") or {}).get("model") or ""
+            if not m_.startswith("<"):                 # "<synthetic>" = a harness notice (after /compact), not the model
+                model = m_ or model
+            effort = e.get("effort") or effort        # thinking effort of that reply (low … max), when the harness records it
     res = {
         "pending": list(pending.values())[-1] if pending else "",
         "errRun": err_run,
@@ -324,7 +340,9 @@ def analyze_transcript(path: Path) -> dict:
         "lastRole": last_role,
         "lastTs": last_ts,          # when the last reply was written (ISO time), for the speech bubble's key
         "model": model,
+        "effort": effort,
         "mtime": st.st_mtime,
+        "movedAt": _epoch(moved) or st.st_mtime,   # last line somebody wrote; the file itself is also touched by bookkeeping (file-history-snapshot)
     }
     if len(_tail_cache) > 64:
         _tail_cache.clear()
@@ -381,20 +399,40 @@ _BASH_OUT = re.compile(r"<bash-(?:stdout|stderr)>(.*?)</bash-(?:stdout|stderr)>"
 #     サーバーはここで記録を読むときに見たパスだけを渡す — /api/img で任意のファイルを読めないように。
 IMG_EXT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 IMG_MAX = 20_000_000
+# Videos sent with SendUserFile play in the bubble. They are streamed with Range requests (server.py), never read whole.
+VID_EXT = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
+           ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg"}
 _IMG_SRC = re.compile(r"\[Image: source: ([^\]\n]+)\]")
 _IMG_PATH = re.compile(r"(?<![\w/])(/(?:[^\s\\]|\\ )+?\.(?:png|jpe?g|gif|webp))(?=\s|$)", re.I)   # absolute image paths typed/pasted in a message ("\ " = escaped space)
 _img_ok: dict = {}   # path -> content type, filled only while parsing transcripts
 
 
-def _img_allow(path: str) -> bool:
+def _img_allow(path: str, video: bool = False) -> bool:
     p = Path(path)
-    ct = IMG_EXT.get(p.suffix.lower())
+    ct = IMG_EXT.get(p.suffix.lower()) or (VID_EXT.get(p.suffix.lower()) if video else None)
     if not ct or not p.is_absolute() or not p.is_file():
         return False
     if len(_img_ok) > 2000:
         _img_ok.clear()
     _img_ok[str(p)] = ct
     return True
+
+
+# Videos attached in the chat (server.save_video) show in your own bubble like the ones agents send.
+_VID_PATH = re.compile(r"(?<![\w/])(/(?:[^\s\\]|\\ )+?\.(?:mp4|m4v|mov|webm|wav|mp3|m4a|ogg))(?=\s|$)", re.I)
+
+
+def allow_video(path: str) -> bool:
+    return _img_allow(path, video=True)
+
+
+def _take_videos(t: str, imgs: list) -> str:
+    for m in list(_VID_PATH.finditer(t)):
+        path = m.group(1).replace("\\ ", " ")
+        if _img_allow(path, video=True):
+            imgs.append(path)
+            t = t.replace(m.group(0), "", 1)
+    return t
 
 
 def allow_image(path: str) -> bool:
@@ -405,7 +443,7 @@ def allow_image(path: str) -> bool:
 def image_file(path: str) -> tuple | None:
     """(bytes, content type) for an image seen in a transcript; None for any other path."""
     ct = _img_ok.get(path)
-    if not ct:
+    if not ct or ct.startswith(("video/", "audio/")):
         return None
     try:
         p = Path(path)
@@ -414,6 +452,15 @@ def image_file(path: str) -> tuple | None:
         return p.read_bytes(), ct
     except OSError:
         return None
+
+
+def video_file(path: str) -> tuple | None:
+    """(path, content type) for a video seen in a transcript (sent with SendUserFile); None for any other path.
+    The server streams it in ranges, so there is no size limit here."""
+    ct = _img_ok.get(path)
+    if not ct or not ct.startswith(("video/", "audio/")) or not os.path.isfile(path):
+        return None
+    return path, ct
 
 
 def _user_item(raw: str, id_: str, ts: str) -> dict | None:
@@ -453,6 +500,7 @@ def _user_item(raw: str, id_: str, ts: str) -> dict | None:
         if _img_allow(path):
             imgs.append(path)
             t = t.replace(m.group(0), "", 1)
+    t = _take_videos(t, imgs)
     t = t.strip()
     if t.startswith(("[Image #", "[Image: original", "<")):
         t = ""
@@ -545,7 +593,7 @@ def chat_items(path: Path, limit: int = 150) -> list:
                 # Files sent to the user: show images as pictures in the bubble
                 inp = b.get("input") or {}
                 files = inp.get("files") if isinstance(inp, dict) else None
-                paths = [f for f in (files or []) if isinstance(f, str) and _img_allow(f)]
+                paths = [f for f in (files or []) if isinstance(f, str) and _img_allow(f, video=True)]
                 if paths:
                     items.append({"id": f"{uid}:{n}", "role": "a", "kind": "image", "paths": paths,
                                   "text": str(inp.get("caption") or "")[:300], "ts": ts})
@@ -647,6 +695,16 @@ def chat_view(tmux: str, limit: int = 150, scr: bool = False) -> dict:
         return {"tmux": tmux, "source": "claude", "items": items, "more": more, "prompt": pr,
                 "waiting": _chat_waiting.get(str(tp), []), "live": None if pr else _live(lines, False, items), "screen": panel(),
                 "blocked": bool(not pr and menus.blocked(lines)), "box": "" if pr else menus.input_box(raw)}
+    cx = codex_rollout(tmux)
+    if cx:
+        note(tmux, cx)
+        items = codex_items(cx, limit)
+        hit = _codex_cache.get(str(cx))
+        ready = any(re.match(r"^\s*› ", l) for l in lines[-12:])     # Codex's own input line
+        busy = next((l.strip() for l in lines[-12:] if re.search(r"esc to interrupt", l, re.I)), "")
+        return {"tmux": tmux, "source": "codex", "items": items, "more": bool(hit) and len(hit[2]) > len(items),
+                "prompt": pr, "live": {"text": "", "run": None, "status": busy[:160], "tasks": []} if busy and not pr else None,
+                "screen": tmux_io.visible_raw(tmux) if ((scr and pr) or (not pr and not ready)) else None}
     conv = agy_conversation(tmux)
     if conv:
         note(tmux, AGY_CONV / f"{conv}.db")
@@ -887,10 +945,10 @@ def _agy_conversation(tmux: str) -> str | None:
 # Images agy names in a reply: "[label](file:///abs/a.png)", or a bare /abs/a.png or ~/a.png. Files that exist are
 # shown as thumbnails under the text (at most 8 per reply); a markdown file link is reduced to its label.
 _AGY_LINK = re.compile(r"!?\[([^\]\n]*)\]\(\s*(?:file://)?((?:/|~/)[^)\n]+?)\s*\)")
-_AGY_PATH = re.compile(r"(?<![\w/~.])((?:~/|/)(?:[^\s\\`'\"()<>*]|\\ )+?\.(?:png|jpe?g|gif|webp))(?![\w/])", re.I)
+_AGY_PATH = re.compile(r"(?<![\w/~.])((?:~/|/)(?:[^\s\\`'\"()<>*]|\\ )+?\.(?:png|jpe?g|gif|webp|mp4|m4v|mov|webm|wav|mp3|m4a|ogg))(?![\w/])", re.I)
 if os.name == "nt":   # Windows: C:\a\b.png, C:/a/b.png and file:///C:/a/b.png as well
     _AGY_LINK = re.compile(r"!?\[([^\]\n]*)\]\(\s*(?:file:///?)?((?:/|~/|[A-Za-z]:[\\/])[^)\n]+?)\s*\)")
-    _AGY_PATH = re.compile(r"(?<![\w/~.\\])((?:~[\\/]|/|[A-Za-z]:[\\/])[^\s`'\"()<>*|?]+?\.(?:png|jpe?g|gif|webp))(?![\w/\\])", re.I)
+    _AGY_PATH = re.compile(r"(?<![\w/~.\\])((?:~[\\/]|/|[A-Za-z]:[\\/])[^\s`'\"()<>*|?]+?\.(?:png|jpe?g|gif|webp|mp4|m4v|mov|webm|wav|mp3|m4a|ogg))(?![\w/\\])", re.I)
 
 
 def _agy_images(t: str) -> tuple:
@@ -903,13 +961,13 @@ def _agy_images(t: str) -> tuple:
             path = path[1:]
         if path in imgs:
             return True
-        if len(imgs) < 8 and _img_allow(path):
+        if len(imgs) < 8 and _img_allow(path, video=True):
             imgs.append(path)
             return True
         return False
 
     def link(m):
-        if Path(m.group(2)).suffix.lower() in IMG_EXT:
+        if Path(m.group(2)).suffix.lower() in IMG_EXT or Path(m.group(2)).suffix.lower() in VID_EXT:
             add(m.group(2))
         return m.group(1) or Path(m.group(2)).name
     t = _AGY_LINK.sub(link, t)
@@ -955,6 +1013,7 @@ def agy_items(conv: str, limit: int = 150) -> list:
                 if _img_allow(path):
                     imgs.append(path)
                     t = t.replace(m.group(0), "", 1)
+            t = _take_videos(t, imgs)
             t = t.strip()
             if t or imgs:
                 it = {"id": f"g{idx}", "role": "u", "kind": "text", "text": t[:8000], "ts": ts}
@@ -1004,4 +1063,216 @@ def agy_items(conv: str, limit: int = 150) -> list:
     if len(_agy_cache) > 8:
         _agy_cache.clear()
     _agy_cache[conv] = (st.st_mtime, st.st_size, items, wal, steps, len(rows) >= steps)
+    return items[-limit:]
+
+
+# ───────────────────────────────────────── Codex CLI conversations
+# Codex writes each conversation to ~/.codex/sessions/YYYY/MM/DD/rollout-…jsonl and keeps that file open while it runs,
+# so the file is found from the codex process under the tmux pane (lsof). Lines: {timestamp, type, payload};
+# response_item payloads are the model's own items (message user/assistant, function_call, custom_tool_call, …).
+# No published schema: if Codex changes, the chat falls back to an empty list and the terminal view still works.
+_codex_find: dict = {}      # tmux -> (pid, path, checked at)
+_codex_cache: dict = {}     # path -> (mtime, size, items)
+_CX_INJECT = ("# AGENTS.md", "<environment_context", "<user_instructions", "<INSTRUCTIONS>", "<permissions", "<user_shell_command")
+
+
+def codex_rollout(tmux: str) -> Path | None:
+    import subprocess
+    if os.name == "nt":         # no ps or lsof: the terminal view is used instead
+        return None
+    pane = tmux_io.pane_pid(tmux)
+    if not pane:
+        return None
+    hit = _codex_find.get(tmux)
+    if hit and time.time() - hit[2] < 10 and (hit[0] is None or _alive(hit[0])):
+        return hit[1]
+    try:
+        ps = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,args="], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    kids: dict = {}
+    args: dict = {}
+    for line in ps.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3:
+            kids.setdefault(parts[1], []).append(parts[0])
+            args[parts[0]] = parts[2]
+    todo, pid = [pane] + list(kids.get(pane, [])), None     # the pane itself may be codex (tmux new-session "codex")
+    while todo and not pid:
+        p = todo.pop(0)
+        if tmux_io._program_of(args.get(p, "").split()) == "codex":
+            pid = p
+        todo += kids.get(p, [])
+    path = None
+    if pid:
+        try:
+            out = subprocess.run(["lsof", "-p", pid, "-Fn"], capture_output=True, text=True, timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        files = [l[1:] for l in out.splitlines() if l.startswith("n") and "/.codex/sessions/" in l and l.endswith(".jsonl")]
+        path = Path(files[-1]) if files else None
+        if not path:
+            # Newer Codex: the terminal is a client and a background "codex app-server" keeps the file open, possibly for
+            # several terminals. Then take the newest conversation started in this codex's folder.
+            try:
+                cwd = next((l[1:] for l in subprocess.run(["lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"], capture_output=True,
+                                                            text=True, timeout=5).stdout.splitlines() if l.startswith("n")), "")
+            except (OSError, subprocess.SubprocessError):
+                cwd = ""
+            if not cwd:             # no lsof (often so on Linux): the pane's folder
+                cwd = tmux_io.run("display-message", "-p", "-t", tmux_io.target(tmux), "#{pane_current_path}").stdout.strip()
+            path = _codex_newest(cwd) if cwd else None
+    _codex_find[tmux] = (pid, path, time.time())
+    return path
+
+
+_codex_model: dict = {}     # tmux -> (when read, {"name", "effort"})
+
+
+def codex_model(tmux: str) -> dict:
+    """Model and thinking effort of a Codex conversation: its newest "turn_context" line (each turn records both)."""
+    hit = _codex_model.get(tmux)
+    if hit and time.time() - hit[0] < 30:
+        return hit[1]
+    out: dict = {}
+    path = codex_rollout(tmux)
+    if path:
+        try:
+            with open(path, "rb") as f:
+                f.seek(0, 2)
+                size = f.tell()
+                f.seek(max(0, size - 2_000_000))
+                tail = f.read().decode("utf-8", "replace")
+            for line in reversed(tail.splitlines()):
+                if '"turn_context"' not in line:
+                    continue
+                try:
+                    pl = json.loads(line).get("payload") or {}
+                except ValueError:
+                    continue
+                if pl.get("model"):
+                    out = {"name": str(pl["model"]), "effort": str(pl.get("effort") or "")}
+                    break
+        except OSError:
+            pass
+    _codex_model[tmux] = (time.time(), out)
+    return out
+
+
+def _codex_newest(cwd: str) -> Path | None:
+    """The most recently written rollout file of the last few days whose session_meta names this folder."""
+    root = Path.home() / ".codex" / "sessions"
+    days = sorted((d for y in root.glob("[0-9]*") for m in y.glob("[0-9]*") for d in m.glob("[0-9]*")), reverse=True)[:3]
+    files = sorted((f for d in days for f in d.glob("rollout-*.jsonl")), key=lambda f: f.stat().st_mtime, reverse=True)[:40]
+    for f in files:
+        try:
+            with open(f, "rb") as fh:
+                meta = json.loads(fh.readline().decode("utf-8", "replace"))
+        except (OSError, ValueError):
+            continue
+        if meta.get("type") == "session_meta" and (meta.get("payload") or {}).get("cwd") == cwd:
+            return f
+    return None
+
+
+def _cx_text(content) -> str:
+    return "".join(c.get("text", "") for c in content or []
+                   if isinstance(c, dict) and c.get("type") in ("input_text", "output_text", "text")).strip()
+
+
+def _cx_brief(name: str, raw) -> str:
+    arg = raw
+    if isinstance(raw, str):
+        try:
+            arg = json.loads(raw)
+        except ValueError:
+            arg = raw
+    if isinstance(arg, dict):
+        v = arg.get("cmd") or arg.get("command") or arg.get("path") or arg.get("query") \
+            or next((x for x in arg.values() if isinstance(x, str) and x), "")
+        if isinstance(v, list):
+            v = " ".join(str(x) for x in v)
+        if not isinstance(v, str):
+            v = ""
+    else:
+        v = str(arg or "")
+    v = " ".join(v.split())
+    return f"{name}: {_short(v, 70)}" if v else (name or "tool")
+
+
+def codex_items(path: Path, limit: int = 150) -> list:
+    try:
+        st = path.stat()
+    except OSError:
+        return []
+    limit = max(1, min(int(limit), CHAT_MAX))
+    hit = _codex_cache.get(str(path))
+    if hit and hit[0] == st.st_mtime and hit[1] == st.st_size:
+        return hit[2][-limit:]
+    try:
+        with open(path, "rb") as f:
+            if st.st_size > 16 << 20:            # a very long conversation: the last 16 MB is plenty of bubbles
+                f.seek(st.st_size - (16 << 20))
+                f.readline()
+            raw = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return hit[2][-limit:] if hit else []
+    items: list = []
+    calls: dict = {}
+    for n, line in enumerate(raw):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        p, ts, kind = d.get("payload") or {}, d.get("timestamp", ""), d.get("type")
+        if not isinstance(p, dict):
+            continue
+        pt, iid = p.get("type"), f"x{n}"
+        if kind == "response_item" and pt == "message":
+            t = _cx_text(p.get("content"))
+            if p.get("role") == "user":
+                if not t or t.startswith(_CX_INJECT):
+                    continue
+                imgs = []
+                for m in list(_IMG_PATH.finditer(t)):
+                    ip = m.group(1).replace("\\ ", " ")
+                    if _img_allow(ip):
+                        imgs.append(ip)
+                        t = t.replace(m.group(0), "", 1)
+                t = _take_videos(t, imgs).strip()
+                if t or imgs:
+                    it = {"id": iid, "role": "u", "kind": "text", "text": t[:8000], "ts": ts}
+                    if imgs:
+                        it["paths"] = imgs
+                    items.append(it)
+            elif p.get("role") == "assistant" and t:
+                t, imgs = _agy_images(t)              # pictures and videos named in the reply play in the bubble
+                it = {"id": iid, "role": "a", "kind": "text", "text": t[:8000], "ts": ts}
+                if imgs:
+                    it["paths"] = imgs
+                items.append(it)
+        elif kind == "response_item" and pt in ("function_call", "custom_tool_call", "local_shell_call", "web_search_call"):
+            name = p.get("name") or ("shell" if pt == "local_shell_call" else "web search" if pt == "web_search_call" else "tool")
+            body = p.get("arguments") if "arguments" in p else p.get("input") if "input" in p else p.get("action")
+            it = {"id": iid, "role": "a", "kind": "tool", "ts": ts, "ok": None, "text": _cx_brief(name, body)}
+            if p.get("call_id"):
+                calls[p["call_id"]] = it
+            else:
+                it["ok"] = True
+            items.append(it)
+        elif kind == "response_item" and pt in ("function_call_output", "custom_tool_call_output", "local_shell_call_output"):
+            it = calls.pop(p.get("call_id"), None)
+            if it:
+                it["ok"] = True
+        elif kind == "compacted" or (kind == "event_msg" and pt == "context_compacted"):
+            items.append({"id": iid, "role": "s", "kind": "text", "text": "Conversation compacted", "ts": ts})
+        elif kind == "event_msg" and pt in ("error", "stream_error"):
+            t = str(p.get("message") or "").strip()
+            if t:
+                items.append({"id": iid, "role": "s", "kind": "text", "text": "✕ " + t[:500], "ts": ts, "err": True})
+        elif kind == "event_msg" and pt == "turn_aborted":
+            items.append({"id": iid, "role": "s", "kind": "text", "text": "Interrupted", "ts": ts})
+    if len(_codex_cache) > 8:
+        _codex_cache.clear()
+    _codex_cache[str(path)] = (st.st_mtime, st.st_size, items)
     return items[-limit:]

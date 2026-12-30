@@ -1,0 +1,1 @@
+land-50m.json: Natural Earth 1:50m land (public domain, naturalearthdata.com) via world-atlas 2 (ISC), downloaded 2026-12-19 from cdn.jsdelivr.net/npm/world-atlas@2/land-50m.json

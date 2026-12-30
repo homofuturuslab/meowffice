@@ -189,7 +189,8 @@ let cwMaxOn = false;   // this desktop chat window is in full view (chatwin.js c
 function chatLabels() {
   { const b = $('#chat-max'), k = cwMaxOn ? 'cw_restore' : 'cw_max'; b.hidden = !CHAT_ONLY; b.innerHTML = cwMaxOn ? ICO.restore : ICO.max; b.title = t(k); b.setAttribute('aria-label', t(k)); }
   // In a desktop chat window the header button minimises into the staff bar (chatwin.js); the phone popup closes.
-  { const b = $('#chat-close'), k = CHAT_ONLY ? 'cw_min' : 'close'; b.innerHTML = CHAT_ONLY ? ICO.min : ICO.x; b.title = t(k); b.setAttribute('aria-label', t(k)); }
+  { const b = $('#chat-close'), k = CHAT_ONLY ? 'cw_min' : 'close'; b.innerHTML = ICO.x;   // 12/25 user: ✕ instead of _ (it still minimises a desktop window)
+    b.title = t(k); b.setAttribute('aria-label', t(k)); }
   $('#chat-info').innerHTML = ICO.info; $('#chat-info').title = t('info'); $('#chat-info').setAttribute('aria-label', t('info'));
   setPh(document.activeElement?.id === 'chat-text' ? 'phImg' : 'ph');
   $('#chat-pic').title = t('attPick'); $('#chat-pic').setAttribute('aria-label', t('attPick'));
@@ -354,9 +355,28 @@ function closeChat() {
     document.documentElement.classList.remove('chat-lock', 'soft'); document.body.style.top = '';
     scrollTo(0, chatLockY);   // soft lock too: iOS scrolls the page behind while the keyboard is up
   }
+  if (document.activeElement?.closest?.('#chat')) document.activeElement.blur();   // a hidden focused box keeps the keyboard state
   $('#chat').hidden = true;
   backSync();
+  iosSettle();
 }
+// EN: iOS home-screen apps can keep the keyboard-shrunk window (innerHeight ~568 of ~956) after the keyboard and the chat
+//     are gone; the staff bar (#bar, fixed to bottom:0) then floats in the middle of the screen (user screenshot
+//     2026-12-21). A one-pixel scroll and back makes Safari measure the window again.
+// KO: iOS 홈 화면 앱은 키보드·대화창이 닫힌 뒤에도 키보드 때 줄어든 창 높이(약 568/956)를 그대로 둘 때가 있다. 그러면 아래
+//     직원 막대(#bar, bottom:0 고정)가 화면 가운데에 떠 있다(사용자 스크린샷 12/21). 1px 스크롤했다 돌아오면 다시 잰다.
+// JA: iOS のホーム画面アプリは、キーボードとチャットを閉じた後もキーボード時の縮んだ高さ(約 568/956)のままのことがある。
+//     すると下のスタッフバー(#bar、bottom:0 固定)が画面の真ん中に浮く(ユーザーのスクショ 12/21)。1px スクロールして戻すと測り直す。
+function iosSettle() {
+  if (!IS_IOS) return;
+  for (const ms of [60, 400, 1000]) setTimeout(() => {
+    if (chat || /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '')) return;
+    const vv = window.visualViewport;
+    if (!(innerHeight < fullH - 100 || (vv && (vv.offsetTop > 1 || vv.height < fullH - 100)))) return;
+    const y = scrollY; scrollTo(0, y + 1); scrollTo(0, y);
+  }, ms);
+}
+window.visualViewport?.addEventListener('resize', () => { if (!chat) iosSettle(); });
 // ── iOS Korean / Japanese IME bridge ──
 // EN: iOS composes without composition events, by deleting and re-inserting ("ㄱ" → "기" → "길"). Typing straight into
 //     xterm breaks the syllables apart, so phones type into a transparent textarea and we send only the difference:
@@ -897,7 +917,11 @@ async function loadChat() {
     const tm = `<span class="tm">${hhmm(x.ts)}</span>`;
     if (x.role === 's') return `<div class="note${x.err ? ' err' : ''}">${mdInline(x.text)}${tm}</div>`;   // reminders, notices, errors
     // Images (sent by Claude or pasted by you): small in the bubble, tap to enlarge
-    const imgs = (x.paths || []).map((p) => `<img class="cimg" src="api/img?p=${encodeURIComponent(p)}" alt="" loading="lazy"${imgKeep('api/img?p=' + encodeURIComponent(p), lw)}>`).join('');
+    const imgs = (x.paths || []).map((p) => (/\.(wav|mp3|m4a|ogg)$/i.test(p)
+      ? `<div class="caud"><span>♪ ${esc(p.split('/').pop())}</span><audio class="cvid" src="api/img?p=${encodeURIComponent(p)}" controls preload="metadata"></audio></div>`
+      : /\.(mp4|m4v|mov|webm)$/i.test(p)
+      ? `<video class="cvid" src="api/img?p=${encodeURIComponent(p)}#t=0.001" controls playsinline preload="metadata"></video>`
+      : `<img class="cimg" src="api/img?p=${encodeURIComponent(p)}" alt="" loading="lazy"${imgKeep('api/img?p=' + encodeURIComponent(p), lw)}>`)).join('');
     const imgRow = imgs ? `<div class="cimgs">${imgs}</div>` : '';
     if (x.role === 'u') return `<div class="msg u"><div class="bub2">${imgRow}${x.text ? md(x.text) : ''}${tm}</div></div>`;
     if (x.kind === 'image') return `<div class="msg a">${av}<div class="bub2">${imgRow}${x.text ? md(x.text) : ''}${tm}</div></div>`;
@@ -907,12 +931,19 @@ async function loadChat() {
   }).join('');
   html += wait.map((w) => `<div class="msg u pending"><div class="bub2">${md(w.text)}<span class="qs">${esc(t('qWait'))}</span></div></div>`).join('');
   // A message with pasted images shows the local thumbnails until the real transcript bubble takes over.
-  const qImgs = (q) => (q.imgs?.length ? `<div class="cimgs">${q.imgs.map((u) => `<img class="cimg" src="${esc(u)}" alt=""${imgKeep(u, lw)}>`).join('')}</div>` : '');
+  const qImgs = (q) => (q.imgs?.length || q.vids?.length ? `<div class="cimgs">${(q.imgs || []).map((u) => `<img class="cimg" src="${esc(u)}" alt=""${imgKeep(u, lw)}>`).join('')}${(q.vids || []).map((u) => `<video class="cvid" src="${esc(u)}#t=0.001" controls playsinline preload="metadata"></video>`).join('')}</div>` : '');
   html += c.queue.map((q, i) => q.cmd && wait.some((w) => w.text.trim() === q.text.trim()) ? '' : `<div class="msg u pending${q.lost ? ' lost' : ''}"><div class="bub2">${qImgs(q)}${q.show !== undefined ? (q.show ? md(q.show) : '') : md(q.text)}<span class="qs">${esc(t(q.hold ? (c.box && !c.blocked ? 'qBox' : 'qHold') : q.lost ? 'qLost' : q.cmd ? 'qRun' : 'qWait'))}` +
     `${q.hold ? `<button type="button" data-q="re" data-i="${i}" title="${esc(t('qGo'))}" aria-label="${esc(t('qGo'))}">↑</button>` : ''}` +
     `${q.lost ? `<button type="button" data-q="re" data-i="${i}">↻</button>` : ''}${q.hold || q.lost ? `<button type="button" data-q="x" data-i="${i}">✕</button>` : ''}</span></div></div>`).join('');
   if (working) html += `<div class="msg a typing">${av}<div class="bub2"><div class="live-text" hidden></div><div class="live-run" hidden></div><ul class="live-tasks" hidden></ul><div class="live-st"><span class="dots"><i></i><i></i><i></i></span><span class="live-lab"></span></div></div></div>`;
+  // Videos survive the redraw: the old player is put back so a playing clip keeps its place.
+  const vids = new Map([...log.querySelectorAll('video.cvid, audio.cvid')].map((v) => [v.getAttribute('src'), [v, !v.paused && !v.ended]]));
   log.innerHTML = html || `<div class="chat-empty">${esc(t('noChat'))}</div>`;
+  for (const nv of log.querySelectorAll('video.cvid, audio.cvid')) {
+    const old = vids.get(nv.getAttribute('src')); if (!old) continue;
+    vids.delete(nv.getAttribute('src')); nv.replaceWith(old[0]);
+    if (old[1]) old[0].play().catch(() => {});
+  }
   liveSet();
   logWatch();
   if (stick) log.scrollTop = log.scrollHeight;
@@ -962,7 +993,7 @@ function renderPrompt(pr) {
 }
 // Several questions (a tab strip on top): previous / next, like ←/→ in the terminal.
 const navHTML = (pr) => (pr.tabs ? `<button type="button" data-nav="L" class="esc">◀ ${esc(t('mBack'))}</button><button type="button" data-nav="R" class="esc">${esc(t('mNext'))} ▶</button>` : '');
-const SP_KIND = (label) => (/^type something\.?$/i.test(label.trim()) ? 'type' : /^chat about this\.?$/i.test(label.trim()) ? 'chat' : '');
+const SP_KIND = (label) => (/^type something( else)?\.?$/i.test(label.trim()) ? 'type' : /^chat about this\.?$/i.test(label.trim()) ? 'chat' : '');
 const readPrompt = async (c) => { try { return (await readChat(c)).prompt; } catch { return null; } };
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 const arrows = async (diff) => { const key = diff > 0 ? `${E}[B` : `${E}[A`; for (let i = 0; i < Math.abs(diff); i++) { chatSend({ type: 'input', data: key }); await nap(130); } };
@@ -1389,6 +1420,11 @@ function usageParse(kind, lines) {
         const b = /(Refreshes in .+|Quota available)/.exec(k); if (b) reset = b[1].trim();
       }
       if (left != null) out.push({ group: g, name: m[1] === 'Weekly' ? 'Weekly' : '5-hour', left, reset });
+    } else if (kind === 'codex') {
+      // /status: "5h limit:   [██████░░░░] 70% left (resets 11:56 PM)" — every "… limit:" line with a bar, whatever its name.
+      const m = /^(.+?):\s*\[[^\]]*\]\s*(\d+(?:\.\d+)?)% left(?:\s*\(resets (.+)\))?/.exec(l);
+      const w = !m || m[3] ? null : /^\(?resets ([^)]+)\)?$/i.exec(L[i + 1] || '');   // a narrow phone window wraps "(resets …)" to the next line
+      if (m) out.push({ group: '', name: m[1].trim(), left: +m[2], reset: m[3] || w ? 'Resets ' + (m[3] || w[1]) : '' });
     } else {
       if (!/^Current (session|week)/.test(l)) return;
       let used = null, reset = '';
@@ -1407,7 +1443,7 @@ function usageDraw(c, rows, state) {
   for (const r of rows) {
     if (r.group && r.group !== g) { g = r.group; html += `<div class="ug">${esc(g)}</div>`; }
     const lv = r.left < 20 ? 'low' : r.left < 50 ? 'mid' : 'ok';
-    html += `<div class="ur"><div class="un"><span>${esc(r.name)}</span><b>${t('usageLeft', { n: String(r.left) })}</b></div>`
+    html += `<div class="ur"><div class="un"><span>${esc(r.name)}</span><b>${r.left}%</b></div>`
       + `<div class="ub ${lv}"><i style="width:${Math.max(0, Math.min(100, r.left))}%"></i></div>${r.reset ? `<div class="ux">${esc(r.reset)}</div>` : ''}</div>`;
   }
   const note = state === 'wait' ? `<div class="uw">${t('usageWait')}</div>`
@@ -1430,7 +1466,7 @@ function usageOpen() {
   const u = c.usage = { t0: Date.now(), rows: [], same: 0, seen: false, esc: false, timer: 0 };
   $('#chat-usage').hidden = false;
   usageDraw(c, [], 'wait');
-  chatSend({ type: 'input', data: '/usage' }); setTimeout(() => chatSend({ type: 'input', data: '\r' }), 120);
+  chatSend({ type: 'input', data: c.kind === 'codex' ? '/status' : '/usage' }); setTimeout(() => chatSend({ type: 'input', data: '\r' }), 120);   // Codex: /usage is a menu, /status has the limit bars
   const tick = async () => {
     if (chat !== c || c.usage !== u) return;
     let rows = [];
@@ -1460,9 +1496,8 @@ async function paneMouse() {
 async function chatSpecial(what) {
   if (!chat) return;
   if (what === '@usage') {
-    // Claude Code: /usage goes to the terminal and its screen comes up in the screen popup, like any /command.
-    if (chat.mode === 'talk' && chat.kind === 'claude') { chat.slashAt = Date.now(); sendText('/usage'); setTimeout(loadChat, 500); setTimeout(loadChat, 1300); return; }
-    if (chat.mode === 'talk' && chat.kind === 'agy') { usageOpen(); return; }   // bars in the chat view (usage sheet)
+    // Claude, agy and Codex: every limit bar their screen lists, in the chat view (usage sheet).
+    if (chat.mode === 'talk' && ['claude', 'agy', 'codex'].includes(chat.kind)) { usageOpen(); return; }
     chatSend({ type: 'input', data: '/usage' }); setTimeout(() => chatSend({ type: 'input', data: '\r' }), 120); chatMode('term'); return;
   }
   const mouse = await paneMouse();
@@ -1540,16 +1575,27 @@ function lbFit() {
   if (!lbState) return;
   const { lb } = lbState, big = lb.querySelector('img');
   big.style.width = big.style.height = '';
-  if (big.classList.contains('zoom') || !big.naturalWidth) return;
+  const zl = lb.querySelector('.lb-z'), pct = () => { if (zl && big.naturalWidth) zl.textContent = Math.round(big.getBoundingClientRect().width / big.naturalWidth * 100) + '%'; };
+  if (!big.naturalWidth) return;
+  if (big.classList.contains('zoom')) { if (lbState.z) { big.style.width = Math.max(16, Math.round(big.naturalWidth * lbState.z)) + 'px'; big.style.height = 'auto'; } pct(); return; }
   const cs = lb.ownerDocument.defaultView.getComputedStyle(lb);
   const aw = lb.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), ah = lb.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
   const k = Math.min(aw / big.naturalWidth, ah / big.naturalHeight, 2);
   if (k > 1) { big.style.width = Math.floor(big.naturalWidth * k) + 'px'; big.style.height = 'auto'; }
+  pct();
+}
+// − / + under the image: each press is 25% smaller or larger than what is shown now (10% … 800% of the real size)
+function lbZoom(dir) {
+  if (!lbState) return;
+  const big = lbState.lb.querySelector('img'); if (!big.naturalWidth) return;
+  const now = big.getBoundingClientRect().width / big.naturalWidth;
+  lbState.z = Math.min(8, Math.max(0.1, dir > 0 ? now * 1.25 : now / 1.25));
+  big.classList.add('zoom'); lbFit();
 }
 function lbShow(i) {
   const s = lbState; if (!s) return;
   s.i = (i + s.list.length) % s.list.length;
-  const big = s.lb.querySelector('img'); big.classList.remove('zoom'); big.style.width = big.style.height = '';
+  const big = s.lb.querySelector('img'); big.classList.remove('zoom'); big.style.width = big.style.height = ''; s.z = 0;
   big.src = s.list[s.i];
   s.lb.classList.toggle('one', s.list.length < 2);
   s.lb.querySelector('.lb-n').textContent = s.list.length > 1 ? `${s.i + 1} / ${s.list.length}` : '';
@@ -1565,15 +1611,18 @@ $('#chat-log').addEventListener('click', (e) => {
   const host = lbHost(), doc = host.document;
   doc.getElementById('lightbox')?.remove();   // one left by another chat window
   const lb = doc.createElement('div'); lb.id = 'lightbox';
-  lb.innerHTML = `<button type="button" class="lb-x" aria-label="${esc(t('close'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M7 7h1v1h-1zM7 14h1v1h-1zM8 8h1v1h-1zM8 13h1v1h-1zM9 9h1v1h-1zM9 12h1v1h-1zM10 10h1v1h-1zM10 11h1v1h-1zM11 10h1v1h-1zM11 11h1v1h-1zM12 9h1v1h-1zM12 12h1v1h-1zM13 8h1v1h-1zM13 13h1v1h-1zM14 7h1v1h-1zM14 14h1v1h-1z"/></svg></button><button type="button" class="lb-save" aria-label="${esc(t('imgSave'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M6 10h1v1h-1zM6 11h1v1h-1zM6 12h1v1h-1zM6 13h1v1h-1zM6 14h1v1h-1zM7 9h1v1h-1zM7 15h1v1h-1zM8 9h1v1h-1zM8 15h1v1h-1zM9 10h1v1h-1zM9 15h1v1h-1zM10 6h1v1h-1zM10 7h1v1h-1zM10 8h1v1h-1zM10 9h1v1h-1zM10 10h1v1h-1zM10 11h1v1h-1zM10 12h1v1h-1zM10 15h1v1h-1zM11 6h1v1h-1zM11 7h1v1h-1zM11 8h1v1h-1zM11 9h1v1h-1zM11 10h1v1h-1zM11 11h1v1h-1zM11 12h1v1h-1zM11 15h1v1h-1zM12 10h1v1h-1zM12 15h1v1h-1zM13 9h1v1h-1zM13 15h1v1h-1zM14 9h1v1h-1zM14 15h1v1h-1zM15 10h1v1h-1zM15 11h1v1h-1zM15 12h1v1h-1zM15 13h1v1h-1zM15 14h1v1h-1z"/></svg></button><button type="button" class="lb-prev" aria-label="${esc(t('imgPrev'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M12 6h2v1h-2zM12 15h2v1h-2zM11 7h2v1h-2zM11 14h2v1h-2zM10 8h2v1h-2zM10 13h2v1h-2zM9 9h2v1h-2zM9 12h2v1h-2zM8 10h2v1h-2zM8 11h2v1h-2z"/></svg></button><button type="button" class="lb-next" aria-label="${esc(t('imgNext'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M9 6h2v1h-2zM9 15h2v1h-2zM10 7h2v1h-2zM10 14h2v1h-2zM11 8h2v1h-2zM11 13h2v1h-2zM12 9h2v1h-2zM12 12h2v1h-2zM13 10h2v1h-2zM13 11h2v1h-2z"/></svg></button><span class="lb-n"></span><img alt="">`;
+  lb.innerHTML = `<button type="button" class="lb-x" aria-label="${esc(t('close'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M7 7h1v1h-1zM7 14h1v1h-1zM8 8h1v1h-1zM8 13h1v1h-1zM9 9h1v1h-1zM9 12h1v1h-1zM10 10h1v1h-1zM10 11h1v1h-1zM11 10h1v1h-1zM11 11h1v1h-1zM12 9h1v1h-1zM12 12h1v1h-1zM13 8h1v1h-1zM13 13h1v1h-1zM14 7h1v1h-1zM14 14h1v1h-1z"/></svg></button><button type="button" class="lb-save" aria-label="${esc(t('imgSave'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M6 10h1v1h-1zM6 11h1v1h-1zM6 12h1v1h-1zM6 13h1v1h-1zM6 14h1v1h-1zM7 9h1v1h-1zM7 15h1v1h-1zM8 9h1v1h-1zM8 15h1v1h-1zM9 10h1v1h-1zM9 15h1v1h-1zM10 6h1v1h-1zM10 7h1v1h-1zM10 8h1v1h-1zM10 9h1v1h-1zM10 10h1v1h-1zM10 11h1v1h-1zM10 12h1v1h-1zM10 15h1v1h-1zM11 6h1v1h-1zM11 7h1v1h-1zM11 8h1v1h-1zM11 9h1v1h-1zM11 10h1v1h-1zM11 11h1v1h-1zM11 12h1v1h-1zM11 15h1v1h-1zM12 10h1v1h-1zM12 15h1v1h-1zM13 9h1v1h-1zM13 15h1v1h-1zM14 9h1v1h-1zM14 15h1v1h-1zM15 10h1v1h-1zM15 11h1v1h-1zM15 12h1v1h-1zM15 13h1v1h-1zM15 14h1v1h-1z"/></svg></button><button type="button" class="lb-prev" aria-label="${esc(t('imgPrev'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M12 6h2v1h-2zM12 15h2v1h-2zM11 7h2v1h-2zM11 14h2v1h-2zM10 8h2v1h-2zM10 13h2v1h-2zM9 9h2v1h-2zM9 12h2v1h-2zM8 10h2v1h-2zM8 11h2v1h-2z"/></svg></button><button type="button" class="lb-next" aria-label="${esc(t('imgNext'))}"><svg viewBox="0 0 22 22" width="44" height="44" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" class="px-bg" d="M8 0h6v1h-6zM5 1h12v1h-12zM4 2h14v1h-14zM3 3h16v1h-16zM2 4h18v1h-18zM1 5h20v1h-20zM1 6h20v1h-20zM1 7h20v1h-20zM0 8h22v1h-22zM0 9h22v1h-22zM0 10h22v1h-22zM0 11h22v1h-22zM0 12h22v1h-22zM0 13h22v1h-22zM1 14h20v1h-20zM1 15h20v1h-20zM1 16h20v1h-20zM2 17h18v1h-18zM3 18h16v1h-16zM4 19h14v1h-14zM5 20h12v1h-12zM8 21h6v1h-6z"/><path fill="#fff" d="M9 6h2v1h-2zM9 15h2v1h-2zM10 7h2v1h-2zM10 14h2v1h-2zM11 8h2v1h-2zM11 13h2v1h-2zM12 9h2v1h-2zM12 12h2v1h-2zM13 10h2v1h-2zM13 11h2v1h-2z"/></svg></button><span class="lb-n"></span><img alt=""><div class="lb-zoom"><button type="button" class="lb-zo" aria-label="−">−</button><span class="lb-z"></span><button type="button" class="lb-zi" aria-label="+">+</button></div>`;
   const all = [...$('#chat-log').querySelectorAll('img.cimg')];
   lbState = { lb, list: all.map((x) => x.src), i: 0 };
   lb.addEventListener('click', (ev) => {
     if (ev.target.closest('.lb-save')) { imgSave(lb.querySelector('img').src); return; }
+    if (ev.target.closest('.lb-zo')) { lbZoom(-1); return; }
+    if (ev.target.closest('.lb-zi')) { lbZoom(1); return; }
+    if (ev.target.closest('.lb-zoom')) return;
     if (ev.target.closest('.lb-prev')) { lbShow(lbState.i - 1); return; }
     if (ev.target.closest('.lb-next')) { lbShow(lbState.i + 1); return; }
     if (ev.target.tagName !== 'IMG') { lbClose(); return; }
-    ev.target.classList.toggle('zoom'); lbFit();
+    lbState.z = 0; ev.target.classList.toggle('zoom'); lbFit();
   });
   lb.querySelector('img').addEventListener('load', lbFit);
   lb.addEventListener('keydown', lbKey);
@@ -1714,7 +1763,7 @@ async function attSend(c) {
   att = []; attErr('');
   const msg = [text.replace(/\s+$/, ''), ...paths.map((p) => p.replace(/ /g, '\\ '))].filter(Boolean).join(' ');
   const hold = c.blocked || !!c.box || c.queue.some((q) => q.hold);
-  c.queue.push({ text: msg, show: text.trim(), imgs: items.filter((a) => !a.vid).map((a) => a.url), at: Date.now(), hold });
+  c.queue.push({ text: msg, show: text.trim(), imgs: items.filter((a) => !a.vid).map((a) => a.url), vids: items.filter((a) => a.vid).map((a) => a.url), at: Date.now(), hold });
   if (!hold) sendText(msg);
   c.sig = ''; logPinned = true; loadChat(); $('#chat-log').scrollTop = 1e9;
 }

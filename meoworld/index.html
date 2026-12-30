@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- as a home-screen app the page starts below the status bar (iOS reads this when the icon is added) -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#0a0d1e">
+<title>Meoworld</title>
+<link rel="stylesheet" href="theme.css">
+<script src="errlog.js"></script>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+</head>
+<body>
+<canvas id="c" aria-label="냥월드 지도"></canvas>
+
+<div class="ui" id="logo">
+  <h1>냥월드</h1>
+  <div class="en">MEOWORLD</div>
+  <div class="sub">고양이 에이전트들이 전 세계에서 재택 중</div>
+</div>
+
+<div class="ui" id="cityhead" hidden>
+  <button class="btn small" id="back">◀ 지구로</button>
+  <div><h2 id="cityname"></h2><div class="sub" id="citysub"></div></div>
+</div>
+
+<div class="ui" id="status">
+  <div id="statline"></div>
+  <label class="pick">도시 <select id="citysel"></select></label>
+  <span id="app-chrome"></span>
+</div>
+
+<div class="ui" id="feed"><div class="t">최근 소식</div><div id="msgs"></div></div>
+
+<div class="ui" id="hint"></div>
+<div class="ui" id="menu">
+  <button class="btn" id="msgmenu">💬 메신저</button>
+  <button class="btn main" id="tower">냥피스 타워</button>
+  <button class="btn" id="settings">설정</button>
+</div>
+
+<div class="ui" id="flock"></div>
+<div class="ui" id="card" hidden></div>
+<div id="tip" hidden></div>
+
+<script src="core/sprites.js"></script>
+<script src="vehicles.js"></script>
+<script src="shops.js"></script>
+<script src="wear.js"></script>
+<script src="football.js"></script>
+<script src="caticon.js"></script>
+<script src="cityicon.js"></script>
+<script src="catbreed.js"></script>
+<script src="catwear.js"></script>
+<script src="data.js"></script>
+<script src="live.js"></script>
+<script src="weather.js"></script>
+<script src="jelly.js"></script>
+<script src="street.js"></script>
+<script src="land/_kit.js"></script>
+<script src="land/seoul.js"></script>
+<script src="land/tokyo.js"></script>
+<script src="land/paris.js"></script>
+<script src="land/newyork.js"></script>
+<script src="land/london.js"></script>
+<script src="land/sf.js"></script>
+<script src="land/shanghai.js"></script>
+<script src="land/singapore.js"></script>
+<script src="land/bangkok.js"></script>
+<script src="land/mumbai.js"></script>
+<script src="land/dubai.js"></script>
+<script src="land/istanbul.js"></script>
+<script src="land/moscow.js"></script>
+<script src="land/cairo.js"></script>
+<script src="land/capetown.js"></script>
+<script src="land/berlin.js"></script>
+<script src="land/toronto.js"></script>
+<script src="land/mexico.js"></script>
+<script src="land/rio.js"></script>
+<script src="land/buenos.js"></script>
+<script src="land/sydney.js"></script>
+<script src="tower.js"></script>
+<script src="roads.js"></script>
+<script src="app.js"></script>
+<script src="flock.js"></script>
+<script src="messenger.js"></script>
+</body>
+</html>

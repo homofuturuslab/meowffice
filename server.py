@@ -75,7 +75,7 @@ class QuietHTTPServer(ThreadingHTTPServer):
         self.server_port = port
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.4.1"
+VERSION = "2.0.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
 sys.path.insert(0, HERE)
@@ -88,13 +88,13 @@ import tmux_io  # noqa: E402
 from config import gadget_file, DATA, Config, Ledger, behaviour_of, new_path, sleep_of, wake_of  # noqa: E402
 from judge import Collector  # noqa: E402
 from sysmon import SysMon  # noqa: E402
-from transcripts import IMG_EXT, allow_image, chat_view, image_file  # noqa: E402
+from transcripts import IMG_EXT, allow_image, allow_video, chat_view, image_file, video_file  # noqa: E402
 
 TICK = 3.0
 TS_HOST = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net(:\d{1,5})?$")   # <machine>.<tailnet>.ts.net[:port]
 MAX_BODY = 256 * 1024
-UPLOAD_BODY = 14 * 1024 * 1024        # /api/upload only: a 10 MB image is ~13.4 MB as base64 JSON
-UPLOAD_MAX = 10 * 1024 * 1024
+UPLOAD_BODY = 136 * 1024 * 1024       # /api/upload only: a 100 MB image is ~133.4 MB as base64 JSON
+UPLOAD_MAX = 100 * 1024 * 1024
 UPLOAD_KEEP = 7 * 86400
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".png": "image/png", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8", ".svg": "image/svg+xml",
@@ -169,10 +169,12 @@ class App:
     #     다음 /api/office 에 반영되게 한다. 데모 모드는 메모리 속 사본만 고친다.
     # JA: POST /api/office/edit → サーバーが読む office.json に office_edit.web_apply を適用（原子的な書き込み）し、すぐ 1 回
     #     集めて次の /api/office に反映させる。デモモードはメモリ上の写しだけを変える。
-    def edit(self, body: dict) -> tuple[int, dict]:
+    def edit(self, body: dict, mw: bool = False) -> tuple[int, dict]:
         try:
             if self.demo:
                 return 200, self.demo.edit(body)
+            if mw:
+                return self.edit_tower(body)
             path = self.cfg.path or new_path()
             known = set(self.cfg.agents()) | {a["id"] for a in self.col.snapshot.get("agents", [])} \
                 | {s["name"] for s in tmux_io.sessions(self.cfg.ignore())}
@@ -192,6 +194,36 @@ class App:
                 self.col.collect()
             except Exception as e:      # the loop will try again
                 print("collect after edit failed:", repr(e), flush=True)
+        return 200, res
+
+    # EN: POST /api/purge {id, dry}: delete an agent completely. Closes its tmux session, forgets it in office.json and
+    #     moves its conversation record to the Trash (transcripts.records: Claude Code's whole record folder when this
+    #     is the only conversation in it, otherwise this conversation only; agy's conversation database). The work
+    #     folder and its files are never touched. With dry=true it only reports what would happen.
+    # KO: POST /api/purge {id, dry}: 에이전트를 완전히 지운다. tmux 세션을 닫고, office.json 에서 지우고, 대화 기록을
+    #     휴지통으로 옮긴다(그 폴더에 대화가 이것 하나면 Claude Code 기록 폴더째, 아니면 이 대화만. agy 는 대화 DB).
+    #     작업 폴더와 그 안의 파일은 건드리지 않는다. dry=true 면 무엇을 할지만 알려 준다.
+    # JA: POST /api/purge {id, dry}: エージェントを完全に削除する。tmux セッションを閉じ、office.json から消し、会話記録を
+    #     ゴミ箱へ移す（そのフォルダの会話がこれ 1 つなら Claude Code の記録フォルダごと、そうでなければこの会話だけ。
+    #     agy は会話 DB）。作業フォルダとその中のファイルには触れない。dry=true なら何をするかだけ返す。
+    # An edit from Meoworld's tower (?mw=tower) changes only the tower's floors and seats (mwtower.py).
+    def edit_tower(self, body: dict) -> tuple[int, dict]:
+        import mwtower
+        if body.get("op") in mwtower.NO_OPS:
+            return 400, {"error": "not in the Meoworld tower"}
+        path = self.cfg.path or new_path()
+        known = set(self.cfg.agents()) | {a["id"] for a in self.col.snapshot.get("agents", [])} \
+            | {s["name"] for s in tmux_io.sessions(self.cfg.ignore())}
+        with office_edit.LOCK:
+            d = office_edit.load(path)
+            v = mwtower.view(d, known)
+            after, res = office_edit.web_apply_copy(v, body, known)
+            office_edit.save(path, mwtower.write_back(d, v, after))
+        with self.lock:
+            try:
+                self.col.collect()
+            except Exception as e:
+                print("collect after tower edit failed:", repr(e), flush=True)
         return 200, res
 
     # EN: POST /api/purge {id, dry}: delete an agent completely. Closes its tmux session, forgets it in office.json and
@@ -370,7 +402,7 @@ def save_upload(d: dict, demo: bool) -> tuple[int, dict]:
     if not raw:
         return 400, {"error": "empty image", "code": "bad"}
     if len(raw) > UPLOAD_MAX:
-        return 413, {"error": "10 MB at most", "code": "big"}
+        return 413, {"error": "100 MB at most", "code": "big"}
     if not raw.startswith(MAGIC[ext]) or (ext == ".webp" and raw[8:12] != b"WEBP"):
         return 415, {"error": "not a png, jpeg, gif or webp image", "code": "type"}
     base = upload_dir(demo)
@@ -462,6 +494,7 @@ def save_video(rfile, ctype: str, length: int, demo: bool) -> tuple[int, dict]:
         except OSError:
             pass
         return (415, {"error": "not an mp4, mov or webm video", "code": "type"}) if ok is None else (400, {"error": "upload cut short", "code": "bad"})
+    allow_video(path)                         # /api/img may play it right away
     return 200, {"path": path, "bytes": got}
 
 
@@ -488,6 +521,54 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
+
+    def stream(self, path, ctype):
+        """A chat video, sent in pieces. Safari plays an mp4 only when the server answers Range requests (206)."""
+        try:
+            size = os.path.getsize(path)
+            fh = open(path, "rb")
+        except OSError:
+            return self.send(404, {"error": "no file"})
+        with fh:
+            start, end, code = 0, size - 1, 200
+            m = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+            if m and (m.group(1) or m.group(2)):
+                if m.group(1):
+                    start = int(m.group(1))
+                    end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+                else:                                   # "bytes=-N": the last N bytes
+                    start = max(0, size - int(m.group(2)))
+                if start > end or start >= size:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                code = 206
+            n = end - start + 1
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(n))
+            self.send_header("Accept-Ranges", "bytes")
+            if code == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "default-src 'none'")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            fh.seek(start)
+            try:
+                while n > 0:
+                    buf = fh.read(min(262144, n))
+                    if not buf:
+                        break
+                    self.wfile.write(buf)
+                    n -= len(buf)
+            except (BrokenPipeError, ConnectionResetError):
+                pass                                    # the player stopped reading (seek, close)
 
     def file(self, base, rel):
         p = os.path.realpath(os.path.join(base, rel))
@@ -687,6 +768,9 @@ class H(BaseHTTPRequestHandler):
                         "offices": [{"id": x["id"], "name": x["name"], "chat": x["chat"]} for x in lst]}
                 if tc["see"] and lst and not peer:   # travellers: never handed on to another office (no loops)
                     snap = {**snap, "agents": list(snap.get("agents") or []) + annex.trip_agents(lst, tc["room"])}
+            if not app.demo and arg("mw") == "tower":   # Meoworld's tower: the same page with its own floors (mwtower.py)
+                import mwtower
+                snap = mwtower.overlay(snap, app.cfg.data)
             return self.send(200, {**snap, "ver": web_ver(), "sys": {"gpu": app.sys.has_gpu}, "diag": DIAG_ON, **({"trip": trip} if trip else {})})
         if path == "/api/diag" and DIAG_ON:
             return self.send(200, {"log": list(DIAG_LOG)})
@@ -727,6 +811,9 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, body=got[0], ctype=got[1], headers=(("Content-Security-Policy", "default-src 'none'"), ("Cache-Control", "private, max-age=300")))
         if path == "/api/img":
             # Chat images: only paths seen in a transcript (allow-list in transcripts.image_file)
+            vid = video_file(arg("p"))
+            if vid:
+                return self.stream(*vid)
             got = image_file(arg("p"))
             if not got:
                 return self.send(404, {"error": "no image"})
@@ -779,7 +866,7 @@ class H(BaseHTTPRequestHandler):
         if d is None:
             if u.path == "/api/upload" and (self.headers.get("Content-Length") or "0").isdigit() \
                     and int(self.headers.get("Content-Length")) > UPLOAD_BODY:
-                return self.send(413, {"error": "10 MB at most", "code": "big"}, headers=(("Connection", "close"),))
+                return self.send(413, {"error": "100 MB at most", "code": "big"}, headers=(("Connection", "close"),))
             return self.send(400, {"error": "send a JSON object with Content-Type: application/json"})
         app = self.app
         if u.path.startswith("/annex/"):               # a traveller's chat: relayed to the office it lives in (annex.py)
@@ -794,7 +881,7 @@ class H(BaseHTTPRequestHandler):
             app.ledger.add(key)
             return self.send(200, {"ok": True})
         if u.path == "/api/office/edit":
-            code, res = app.edit(d)
+            code, res = app.edit(d, parse_qs(u.query).get("mw", [""])[0] == "tower")
             return self.send(code, res)
         if u.path == "/api/wake":
             code, res = app.wake(str(d.get("id") or ""))
@@ -937,7 +1024,8 @@ def main():
                 print(f"wake on start: {name} → {'woken' if code == 200 else out.get('error', code)}", flush=True)
     threading.Thread(target=app.loop, daemon=True).start()
     threading.Thread(target=app.sys.loop, daemon=True).start()
-    srv = QuietHTTPServer((args.host, args.port), H)
+    import meoworld                      # one server, one tree: / (the door), /meowffice/…, /meoworld/…
+    srv = QuietHTTPServer((args.host, args.port), meoworld.handler(H))
     srv.daemon_threads = True
     shown = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
     print(f"Meowffice{' (demo)' if app.demo else ''}: http://{shown}:{args.port}/", flush=True)

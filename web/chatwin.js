@@ -350,12 +350,24 @@ function cwArrange(kind) {
   const top = ($('.top')?.getBoundingClientRect().bottom || 0) + 4, bottom = cwFloor() - 4, left = 8, right = innerWidth - 8;
   const MW = 428, MH = 340 + CW_EAR;
   if (kind === 'tile') {
-    const n = list.length, cols = Math.ceil(Math.sqrt(n * (right - left) / (bottom - top))), rows = Math.ceil(n / cols);
-    const cw = Math.max(MW, Math.floor((right - left) / cols)), ch = Math.max(MH, Math.floor((bottom - top) / rows));
+    // Try every column count and keep the grid whose windows come closest to a comfortable chat window shape (a little wider than tall) without
+    // going under the smallest usable size; the last row's windows widen to fill it, so no empty holes are left.
+    // (A tall screen with 2 windows thus stacks them top and bottom; a wide one puts them side by side.)
+    const n = list.length, aw = right - left, ah = bottom - top, r0 = 1.2;
+    const cost = (cw, ch) => Math.abs(Math.log(cw / ch / r0)) + 4 * (Math.max(0, MW - cw) / MW + Math.max(0, MH - ch) / MH);
+    let best = null;
+    for (let cols = 1; cols <= n; cols++) {
+      const rows = Math.ceil(n / cols), last = n - (rows - 1) * cols, ch = ah / rows;
+      const sc = ((rows - 1) * cols * cost(aw / cols, ch) + last * cost(aw / last, ch)) / n + .4 * (rows * cols - n) / n;   // + a short last row
+      if (!best || sc < best.sc - 1e-9) best = { sc, cols, rows };
+    }
+    if (n === 4 && aw / 2 >= MW && ah / 2 >= MH) best = { cols: 2, rows: 2 };   // four windows are always 2 x 2 where they fit
+    const { cols, rows } = best, ch = Math.max(MH, Math.floor(ah / rows));
     list.forEach((w, i) => {
-      const r = Math.floor(i / cols), c = i % cols;
+      const r = Math.floor(i / cols), k = r === rows - 1 ? n - r * cols : cols, c = i - r * cols;
+      const cw = Math.max(MW, Math.floor(aw / k));
       const e = w.ear || 0;   // a window whose ears stick out above its box (the meeting room) sits lower by that strip
-      Object.assign(w.el.style, { left: Math.min(left + c * cw, right - cw) + 'px', top: Math.min(top + r * ch, bottom - ch) + e + 'px', width: cw - 4 + 'px', height: ch - 4 - e + 'px' });
+      Object.assign(w.el.style, { left: Math.min(left + c * Math.floor(aw / k), right - cw) + 'px', top: Math.min(top + r * Math.floor(ah / rows), bottom - ch) + e + 'px', width: cw - 4 + 'px', height: ch - 4 - e + 'px' });
     });
   } else {
     const { w: sw, h: sh } = cwSize();

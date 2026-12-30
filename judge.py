@@ -198,6 +198,11 @@ class Collector:
             elif kind == "codex" and re.search(r"esc to interrupt", tail15, re.I):
                 # Codex CLI shows "Working (12s • esc to interrupt)" while it runs.
                 info.update(state="working", why=W("Footer shows esc to interrupt (working)", "아랫줄에 esc to interrupt (일하는 중)", "下の行に esc to interrupt（作業中）"))
+            elif kind == "codex":
+                # Codex always shows "esc to interrupt" while it runs, so without it it is waiting. Judging by screen
+                # changes made it look busy for 30 s whenever its window was opened or resized (user video 12/21).
+                info.update(state="idle", why=W("No esc to interrupt on screen (waiting for input)",
+                                                "화면에 esc to interrupt 없음 (입력 대기)", "画面に esc to interrupt なし（入力待ち）"))
             elif kind == "opencode" and OPENCODE_PERM_RE.search(tail15):
                 info.update(state="permission", why=W("Permission prompt on screen", "승인 화면이 떠 있음", "承認の画面が出ている"))
             elif kind == "opencode" and OPENCODE_BUSY_RE.search(tail15):
@@ -340,7 +345,7 @@ class Collector:
                 "why": j.get("why", ""),
                 "tool": j.get("tool", ""),
                 "since": j.get("since") or 0,
-                "last": (j.get("transcript") or {}).get("mtime") or j.get("since") or 0,   # when its conversation last moved
+                "last": (j.get("transcript") or {}).get("movedAt") or _moved_at(name, j),   # when its conversation last moved
                 "bg": j.get("bg", 0),
                 "asks": bool(j.get("asks")),
                 "lastUser": (j.get("transcript") or {}).get("lastUser", ""),
@@ -350,7 +355,7 @@ class Collector:
                 "guest": name not in roster,
                 "canSleep": can_sleep(meta),
                 "settings": _settings(meta),
-                "model": _agent_model(j),
+                "model": _agent_model(j, name),
                 "look": {k: meta[k] for k in ("fur", "outfit", "animal", "acc") if meta.get(k)},
                 "fav": meta.get("fav") is True,
                 "note": _note(notes, name),
@@ -578,12 +583,47 @@ def _bot_theme(cat: str) -> str:
 _agy_model = {"mtime": 0.0, "name": ""}
 
 
-def _agent_model(j: dict) -> dict:
+_moved: dict = {}   # agy / codex session → (state change it was read for, when read, time of the last message)
+
+
+def _moved_at(name: str, j: dict) -> float:
+    """When an agy or codex conversation last moved: the time of its last message in its own record ("since" is only
+    the last state change this server saw, so it is empty after a restart). Read again on a state change or after a minute."""
+    since, kind = j.get("since") or 0, j.get("kind")
+    if kind not in ("agy", "codex") or j.get("state") == "working":
+        return since
+    hit = _moved.get(name)
+    if hit and hit[0] == since and time.time() - hit[1] < 60:
+        return hit[2] or since
+    ts = 0.0
+    try:
+        import transcripts as tr
+        if kind == "agy":
+            conv = tr.agy_conversation(name)
+            items = tr.agy_items(conv, 1) if conv else []
+        else:
+            ro = tr.codex_rollout(name)
+            items = tr.codex_items(ro, 1) if ro else []
+        ts = tr._epoch(str(items[-1].get("ts") or "")) if items else 0.0
+    except Exception:      # a locked or half-written record: try again next minute
+        ts = hit[2] if hit else 0.0
+    _moved[name] = (since, time.time(), ts)
+    return ts or since
+
+
+def _agent_model(j: dict, tmux: str = "") -> dict:
     """Model in use. Claude: the model id on the last reply (certain). agy: the default model in
     its settings (each conversation can /model away from it, so marked as a guess)."""
     if j.get("kind") == "claude":
         m = (j.get("transcript") or {}).get("model") or ""
-        return {"name": m, "sure": True} if m else {}
+        return {"name": m, "sure": True, "effort": (j.get("transcript") or {}).get("effort") or ""} if m else {}
+    if j.get("kind") == "codex" and tmux:
+        try:
+            from transcripts import codex_model
+            cm = codex_model(tmux)
+        except Exception:
+            cm = {}
+        return {"name": cm["name"], "sure": True, "effort": cm.get("effort") or ""} if cm.get("name") else {}
     if j.get("kind") == "agy":
         p = Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
         try:

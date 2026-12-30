@@ -194,7 +194,7 @@ function meetRender() {
   if (sig === meet.sig) return;
   meet.sig = sig;
   const awake = (data?.agents || []).filter((a) => !a.ax && a.state !== 'sleep' && !a.guest || (a.state !== 'sleep' && a.guest));
-  const free = (a) => a.state === 'idle' && !a.asks && ['claude', 'agy'].includes(a.kind);
+  const free = (a) => a.state === 'idle' && !a.asks && ['claude', 'agy', 'codex'].includes(a.kind);
   body.innerHTML = L.demo ? `<p class="mt-none">${esc(t('mt_demo'))}</p>` : `<form id="mt-form">
     <label class="mt-l">${esc(t('mt_topic'))}<textarea name="topic" rows="3" maxlength="600" required placeholder="${esc(t('mt_topicHint'))}"></textarea></label>
     <fieldset class="mt-modes"><legend>${esc(t('mt_who'))}</legend>
@@ -204,7 +204,7 @@ function meetRender() {
       <div class="mt-pick" hidden>${awake.map((a) => `<label class="${free(a) ? '' : 'busy'}"><input type="checkbox" name="ids" value="${esc(a.id)}"> ${esc(a.name)}${free(a) ? '' : ` <i>${esc(t('mt_busy'))}</i>`}</label>`).join('') || esc(t('mt_nobody'))}</div>
     </fieldset>
     <label class="mt-l">${esc(t('mt_mod'))}<select name="moderator"><option value="user">${esc(t('mt_me'))}</option>${awake.filter(free).map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>
-    <label class="mt-l">${esc(t('mt_scribe'))}<select name="scribe"><option value="auto">${esc(t('mt_scribeAuto'))}</option><option value="none">${esc(t('mt_scribeNone'))}</option>${awake.filter((a) => ['claude', 'agy'].includes(a.kind)).map((a) => `<option value="${esc(a.id)}">${esc(tx(a.name))}</option>`).join('')}</select></label>
+    <label class="mt-l">${esc(t('mt_scribe'))}<select name="scribe"><option value="auto">${esc(t('mt_scribeAuto'))}</option><option value="none">${esc(t('mt_scribeNone'))}</option>${awake.filter((a) => ['claude', 'agy', 'codex'].includes(a.kind)).map((a) => `<option value="${esc(a.id)}">${esc(tx(a.name))}</option>`).join('')}</select></label>
     <p class="mt-note">${esc(t('mt_scribeHint'))}</p>
     <label class="mt-l mt-row">${esc(t('mt_rounds'))} <input type="number" name="rounds" min="1" max="${L.limits.rounds}" value="1"></label>
     <p class="mt-note">${esc(t('mt_roundsHint'))}</p>

@@ -1249,7 +1249,12 @@ function renderSettings() {
   const NC = window.NyanCity;
   $('#settings-title').textContent = t('settings');
   $('#settings-close').textContent = t('close');
-  $('#settings-body').innerHTML = `<h3 class="sgroup">${esc(t('sg_shared'))}</h3>
+  // Meowffice / Meoworld: the two modes of the same server
+  const ML = { ko: ['보기 방식', '냥피스', '냥월드', '냥피스 = 건물 층마다 사무실. 냥월드 = 지구·도시에 흩어진 고양이들.'],
+    ja: ['表示モード', 'ニャフィス', 'ニャワールド', 'ニャフィス = ビルの階ごとのオフィス。ニャワールド = 地球と街に散らばる猫たち。'],
+    es: ['Modo', 'Meowffice', 'Meoworld', 'Meowffice = la oficina por plantas. Meoworld = los gatos por el mundo.'] }[lang] || ['Mode', 'Meowffice', 'Meoworld', 'Meowffice = the office, floor by floor. Meoworld = the cats around the globe.'];
+  $('#settings-body').innerHTML = `<fieldset><legend>${esc(ML[0])}</legend>${opt('appmode', 'office', window.MW_TOWER ? 'world' : 'office', ML[1])}${opt('appmode', 'world', window.MW_TOWER ? 'world' : 'office', ML[2])}<p class="snote">${esc(ML[3])}</p></fieldset>
+    <h3 class="sgroup">${esc(t('sg_shared'))}</h3>
     <p class="snote">${esc(t('sg_sharedNote'))}</p>
     <fieldset><legend>${esc(t('set_species'))}</legend>${SPECIES.map((v) => opt('species', v, species, t('sp_' + v))).join('')}<p class="snote">${esc(t('set_speciesNote'))}</p></fieldset>
     ${NC ? `<fieldset><legend>${esc(t('set_theme'))}</legend>${Object.values(NC.THEMES).map((th) => opt('ctheme', th.id, NC.themeId(), tx(th.name))).join('')}</fieldset>
@@ -1306,7 +1311,7 @@ function uiThemeAdopt(u) {
 let uiPushT = 0;
 function uiThemePush() { clearTimeout(uiPushT); uiPushT = setTimeout(uiThemeSave, 400); }   // after species → Aqua City etc. settle
 async function uiThemeSave() {
-  if (CHAT_ONLY) return;
+  if (CHAT_ONLY || window.MW_TOWER) return;   // Meoworld's tower never changes the office's shared theme
   const NC = window.NyanCity;
   let r, j = {};
   try {
@@ -1331,9 +1336,9 @@ async function uiThemeSave() {
 let remoteInfo = null, remoteErr = false;
 async function loadRemote() {
   renderAgentSetup();
-  try { remoteInfo = await getJSON('/api/remote'); remoteErr = false; } catch { remoteErr = true; }
+  try { remoteInfo = await getJSON('api/remote'); remoteErr = false; } catch { remoteErr = true; }
   if (!$('#settings').hidden) renderPhone();
-  if (!agentSetup) { try { agentSetup = await getJSON('/api/agentsetup'); } catch { agentSetup = null; } if (!$('#settings').hidden) renderAgentSetup(); }
+  if (!agentSetup) { try { agentSetup = await getJSON('api/agentsetup'); } catch { agentSetup = null; } if (!$('#settings').hidden) renderAgentSetup(); }
 }
 // ── Settings: "Let your agents decorate" ──
 // EN: The office can be arranged by the agents themselves through the built-in MCP server (mcp_server.py). This box
@@ -1399,6 +1404,9 @@ function closeSettings() { if ($('#settings').hidden) return; $('#settings').hid
 $('#settings-close').addEventListener('click', closeSettings);
 $('#settings-body').addEventListener('change', (e) => {
   const el = e.target;
+  if (el.name === 'appmode' && window.MW_TOWER) { if (el.value === 'office') window.top.location.href = location.pathname.replace(/[^/]*$/, '') + '../meowffice/'; return; }   // Meoworld's tower: already Meoworld mode
+  if (el.name === 'appmode' && el.value === 'world' && window.mwLeave) { window.mwLeave('mode'); return; }
+  if (el.name === 'appmode' && el.value === 'world') { location.href = location.pathname.replace(/[^/]*$/, '') + '../meoworld/#/'; return; }
   if (el.name === 'species') { ls('mw.species', el.value); setSpecies(el.value); uiThemePush(); }
   if (el.name === 'appicon') { ls('mw.appIcon', el.value); applyAppIcon(); }
   if (el.name === 'art') { artScale = +el.value; ls('mw.art', String(artScale)); S.setArt(artScale); if (window.NyanCity && NyanCity.redraw) NyanCity.redraw(); roomSig = ''; if (data) render(data); if (chat) paint($('#chat-face'), (g) => S.drawHead(g, lookOf(data?.agents.find((a) => a.id === chat.id) || { id: chat.id, kind: chat.kind }))); }

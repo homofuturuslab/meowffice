@@ -311,7 +311,7 @@ def handle(m: dict):
     if method == "initialize":
         return _reply(id_, {"protocolVersion": (m.get("params") or {}).get("protocolVersion") or PROTOCOL,
                             "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "meowffice", "version": "0.4.1"},
+                            "serverInfo": {"name": "meowffice", "version": "2.0.0"},
                             "instructions": INSTRUCTIONS})
     if method == "ping":
         return _reply(id_, {})

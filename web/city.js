@@ -5236,6 +5236,8 @@
   }
 
   const SKEY = 'nyancity.mode';
+  // ?world=<city id>: opened from Meoworld, whose globe and city came first
+  const WORLD = (new URLSearchParams(location.search).get('world') || '').replace(/[^a-z]/g, '');
   const api = {
     THEMES, PLACES,
     redraw() { if (cv) frame(); },
@@ -5246,6 +5248,7 @@
       build(); fit(); relabel();
       let start = lsGet(PREFIX() + 'citySkip') === '1' ? 'office' : 'city';
       try { const k = sessionStorage.getItem(SKEY); if (k) { start = k; sessionStorage.removeItem(SKEY); } } catch { /* no session storage */ }
+      if (WORLD) start = 'office';   // opened from Meoworld: no street title here
       if (start === 'office') api.enter(true); else api.leave(true);
       startWx();
       if (document.fonts) document.fonts.load('700 12px Galmuri11').then(() => { textCache.clear(); cityKey = ''; frame(); place(); }).catch(() => {});

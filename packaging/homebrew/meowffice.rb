@@ -13,7 +13,7 @@ class Meowffice < Formula
   depends_on "tmux"
 
   def install
-    libexec.install Dir["*.py"], "web", "office.example.json", "AGENT_GUIDE.md"
+    libexec.install Dir["*.py"], "web", "meoworld", "office.example.json", "AGENT_GUIDE.md"
     py = Formula["python@3.13"].opt_bin/"python3.13"
     (bin/"meowffice").write <<~SH
       #!/bin/bash

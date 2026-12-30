@@ -22,7 +22,7 @@ switch between the terminal view and the chat view.
 
 ## Contents
 
-- [Why](#why) · [Highlights](#highlights) · [Quick start](#quick-start) · [What it recognises](#what-it-recognises)
+- [Why](#why) · [Meoworld](#meoworld) · [Highlights](#highlights) · [Quick start](#quick-start) · [What it recognises](#what-it-recognises)
 - [Six offices](#six-offices) · [Thirteen cities](#thirteen-cities)
 - [Let your agents set it up (MCP)](#let-your-agents-set-it-up-mcp)
 - [Using the office](#using-the-office): [states](#reading-it-at-a-glance), [chat](#talking-to-an-agent), [the building](#the-building), [wake and sleep](#wake-and-sleep), [settings](#settings)
@@ -35,8 +35,32 @@ switch between the terminal view and the chat view.
 Rows of black terminal windows felt bleak, so I turned my agents into cute animals sitting in an office, nya.
 Seeing at a glance who is working, who is resting and who is waiting for me turned out far handier than I expected.
 
+## Meoworld
+
+New in 2.0: your agents can leave the office. **Meoworld** is a second way to see the same agents, as cats scattered
+over a globe with 21 cities.
+
+![Meoworld: a globe with 21 cities](docs/screenshots/meoworld-globe.png)
+
+| Times Square, New York | Lotte World Tower, Seoul | Harbour Bridge, Sydney |
+|---|---|---|
+| ![Times Square, New York](docs/screenshots/meoworld-times-square.png) | ![Lotte World Tower, Seoul](docs/screenshots/meoworld-seoul.png) | ![Harbour Bridge, Sydney](docs/screenshots/meoworld-sydney.png) |
+
+- **Switch** in **Settings → Mode** (the first item, in both modes). Each device remembers the mode it used last, and
+  http://127.0.0.1:8765/ opens it. The addresses are `/meoworld/` and `/meowffice/`.
+- **Globe → city → landmark.** Tap a city to open its map, drawn from OpenStreetMap, then a landmark to step into the
+  street. Each city has its own local time and real weather.
+- **Your agents travel.** Every few hours each one stays or moves to another city. What a cat does out there (working,
+  playing, napping) is only for show. **Gather 'round** calls everyone to one city, and **Scatter** sends them off again.
+- **Messenger.** Chat with any agent without leaving the globe: several windows on a computer, full screen on a phone.
+  Pictures, videos and sound files play in the chat, and you can rename a session from its info window.
+- **Meowffice Tower** is an office building of its own inside Meoworld. Its floors and seats are kept apart from your
+  real office's.
+- Meoworld speaks English, 한국어, 日本語 and Español. In Meoworld everyone is a cat.
+
 ## Highlights
 
+- **Two ways to look.** The office, floor by floor, or [Meoworld](#meoworld), with your cats spread over 21 cities.
 - **Answer from your phone instead of just watching.** Read the chat, press a button to answer a permission prompt,
   pick an answer to a multiple-choice question, or type into the terminal.
 - **Built on tmux, for four agent programs.** Claude Code, Antigravity (agy), Codex and opencode sit side by side with
@@ -113,7 +137,7 @@ Meowffice checks your tmux sessions every few seconds. Nothing is installed into
 |---|---|---|---|---|
 | **Claude Code** | process name | yes, read from its transcript in `~/.claude` | yes | from the transcript and the screen: working, waiting, permission prompt, question, error |
 | **Antigravity (agy)** | process name | yes, read from its conversation file | yes | from the screen |
-| **Codex** | process name | no | yes | from the screen |
+| **Codex** | process name | yes (not on Windows), read from its session file in `~/.codex` | yes | from the screen |
 | **opencode** | process name | no | yes | from the screen |
 | anything else (a shell) | — | no | yes | working while the screen changes |
 
@@ -335,7 +359,7 @@ windows open at once, and they tile, cascade and minimise into the bar.
   switch to the terminal view.
 - **A queue.** Messages you send while the agent is busy wait in a visible queue and are delivered when it is ready.
   A message that may not have arrived is marked, so you can resend or drop it.
-- **Images.** Paste or drop up to 4 images (PNG, JPEG, GIF or WebP, 10 MB each). They are saved on the computer and
+- **Images.** Paste or drop up to 4 images (PNG, JPEG, GIF or WebP, 100 MB each). They are saved on the computer and
   their paths are sent with your text. Tap an image in the chat to see it full size and save it.
 - **Full view.** On a desktop, the button left of minimise (or a double click on the window's header) fills the
   page with that chat; once more and the window is back at its place and size.
@@ -583,7 +607,8 @@ Requests from other origins or with unknown Host headers are rejected. Never exp
 - **What it writes**: `office.json`, and in `~/.meowffice`: pasted images (`uploads/`, private to you), a short event
   history, the list of notices you dismissed, agents' notes and bot status files, and the server log.
 - **What leaves your computer**: only the weather request to [Open-Meteo](https://open-meteo.com), which carries a
-  location rounded to about 10 km, or the city you picked. Turn weather off in Settings to send nothing.
+  location rounded to about 10 km, or the city you picked. Meoworld asks for the weather of its 21 cities, the same list for
+  everyone. Turn weather off in the Settings of each mode to send nothing.
 - **Your agents' own traffic** to their model providers is theirs; Meowffice adds nothing to it.
 
 ## Troubleshooting
@@ -674,7 +699,9 @@ support would cheer us on, meow. (The sponsor page is being set up.)
 - Fonts: [Galmuri](https://github.com/quiple/galmuri) by Lee Minseo — SIL Open Font License 1.1 (`web/fonts/OFL.md`)
 - Terminal: [xterm.js](https://github.com/xtermjs/xterm.js) — MIT
 - 3D viewer: [three.js](https://threejs.org) — MIT (`web/vendor/LICENSE-three.txt`)
-- All pixel art is drawn in code (`web/sprites.js`, `web/city.js`); there are no image assets.
+- All art is drawn in code (`web/sprites.js`, `web/city.js`, `meoworld/`); the only picture files are small terrain maps.
+- Meoworld's city maps: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0
+  (`meoworld/citymap4/NOTICE.txt`) · coastlines: [Natural Earth](https://www.naturalearthdata.com), public domain.
 - Weather: [Open-Meteo](https://open-meteo.com) (no key; only a rounded location or the city you pick is sent).
 - Inspired by the pixel-art agent offices that appeared in 2025–26, especially [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents).
 
