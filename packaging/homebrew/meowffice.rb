@@ -5,8 +5,8 @@
 class Meowffice < Formula
   desc "Pixel cat office for the AI coding agents running in your tmux sessions"
   homepage "https://github.com/homofuturuslab/meowffice"
-  url "https://github.com/homofuturuslab/meowffice/archive/refs/tags/v2.0.0.tar.gz"
-  sha256 "0c6d419a828c67f0d27fae64680a8db3f9d098af6ed30ce100736bd0a20de7c4"
+  url "https://github.com/homofuturuslab/meowffice/archive/refs/tags/v2.0.1.tar.gz"
+  sha256 "b4a6ad4b5dcefaeb8804426013511014a1338ec1b80ad1f685c5f68c4a96b1ff"
   license "MIT"
 
   depends_on "python@3.13"
